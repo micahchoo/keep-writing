@@ -10,7 +10,7 @@ import { fakeVault } from './fake-vault';
 const SITTING = 'Sittings/2026-09-15.md';
 const ANSWER = { path: 'Sittings/2026-09-15', blockId: 'a1' };
 
-/** `about` decides where a Bookmark lands; without it the bookmark goes to `me`. */
+/** A Bookmark's place is kept in the Sitting it was answered in, whatever the day is `about`. */
 const vault = (about = 'about: "[[Blender]]"\n') =>
   fakeVault({
     [SITTING]: `---\n${about}---\n\n## Asked\n\nThe hips broke. ^a1\n`,
@@ -24,21 +24,24 @@ const vault = (about = 'about: "[[Blender]]"\n') =>
   });
 
 const ref = (text: string) => parseRef(text) as { path: string; blockId?: string };
-const run = (v: ReturnType<typeof vault>, source: string) =>
-  runClosing(v.app, v.file(SITTING), ref(source), ANSWER, 'Bank');
+const run = async (v: ReturnType<typeof vault>, source: string) =>
+  (await runClosing(v.app, v.file(SITTING), ref(source), ANSWER, 'Bank')).role;
+
+/** The place in the Sitting, without the moment it was left. */
+const left = (v: ReturnType<typeof vault>) => ((v.frontmatter(SITTING)['return-to'] ?? []) as string[]).filter((_, i) => i !== 1);
 
 describe('the Closing', () => {
-  test('a Bookmark writes `next` on the Sitting’s Target', async () => {
+  test('a Bookmark leaves its place in the Sitting, and writes no other note', async () => {
     const v = vault();
     expect(await run(v, 'Bank/closing#^bm1')).toBe('bookmark');
-    expect(v.frontmatter('Domains/Blender.md')['next']).toBe('[[Sittings/2026-09-15#^a1]]');
-    expect(v.frontmatter('me.md')['next']).toBeUndefined();
+    expect(left(v)).toEqual(['[[Sittings/2026-09-15#^a1|The hips broke.]]', 'waiting']);
+    expect(v.writes.map((w) => w.path)).toEqual([SITTING]);
   });
 
-  test('roaming, the Bookmark lands on `me`', async () => {
+  test('with no Target it is the same', async () => {
     const v = vault('');
     expect(await run(v, 'Bank/closing#^bm1')).toBe('bookmark');
-    expect(v.frontmatter('me.md')['next']).toBe('[[Sittings/2026-09-15#^a1]]');
+    expect(left(v)).toEqual(['[[Sittings/2026-09-15#^a1|The hips broke.]]', 'waiting']);
   });
 
   test('an open door is an ordinary answer: the move is named, nothing is written', async () => {
@@ -62,6 +65,6 @@ describe('the Closing', () => {
   test('a Bookmark kept outside closing.md still runs: the Role is on the entry', async () => {
     const v = vault();
     expect(await run(v, 'Bank/craft#^b2')).toBe('bookmark');
-    expect(v.frontmatter('Domains/Blender.md')['next']).toBe('[[Sittings/2026-09-15#^a1]]');
+    expect(left(v)).toEqual(['[[Sittings/2026-09-15#^a1|The hips broke.]]', 'waiting']);
   });
 });

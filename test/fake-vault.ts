@@ -175,7 +175,7 @@ export function fakeVault(notes: Record<string, string>, hooks: VaultHooks = {})
   const bodies = new Map(Object.entries(notes));
   const folders = new Set<string>();
   const fileOf = (path: string): TFile =>
-    ({ path, basename: path.replace(/^.*\//, '').replace(/\.md$/, ''), extension: 'md' }) as TFile;
+    ({ path, basename: path.replace(/^.*\//, '').replace(/\.md$/, ''), extension: 'md', stat: { ctime: 0, mtime: 0, size: 0 } }) as TFile;
   const files = [...bodies.keys()].map(fileOf);
   const byPath = new Map(files.map((f) => [f.path, f]));
   for (const path of bodies.keys()) {
@@ -191,7 +191,11 @@ export function fakeVault(notes: Record<string, string>, hooks: VaultHooks = {})
     byPath.get(`${link}.md`) ?? files.find((f) => f.basename === link || f.path === link) ?? null;
 
   const app = {
+    // No note is open in an editor.
+    workspace: { getActiveViewOfType: () => null, getLeavesOfType: () => [] },
     vault: {
+      // Nothing outside the app writes here, so the disk is what the app knows.
+      adapter: { stat: async () => ({ type: 'file', ctime: 0, mtime: 0, size: 0 }) },
       getMarkdownFiles: () => files,
       cachedRead: async (f: TFile) => {
         await hooks.beforeRead?.(f.path);

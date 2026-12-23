@@ -19,6 +19,7 @@ import { normalizePath } from 'obsidian';
 import type { App, TFile } from 'obsidian';
 import { ANSWERS } from './links';
 import { sittingName } from './paragraphs';
+import { listOf, readProperties, withProperty } from './properties';
 import { formatRef, parseRef } from './refs';
 import { Refused } from './refusal';
 import { threadSections } from './threads';
@@ -64,11 +65,6 @@ export function retarget(text: string, namesSitting: (linkPath: string) => boole
   });
 }
 
-function asList(value: unknown): string[] {
-  if (Array.isArray(value)) return value.map(String);
-  return typeof value === 'string' ? [value] : [];
-}
-
 /** Two ways of writing one ref, compared as the vault would. */
 function sameRef(a: string, b: string): boolean {
   const ra = parseRef(a);
@@ -82,7 +78,8 @@ interface Planned {
   path: string;
   /** The path as a link names it: no `.md`. */
   link: string;
-  body: string;
+  /** The whole note: its properties, then the sections. */
+  text: string;
   /** This thread's entries of the Sitting's `answers`, as written there. */
   answers: string[];
 }
@@ -94,7 +91,7 @@ interface Planned {
  */
 export async function graduate(app: App, sitting: TFile, snapshot: string, choices: PieceChoice[]): Promise<TFile[]> {
   const lines = snapshot.split('\n');
-  const answersNow = asList(app.metadataCache.getFileCache(sitting)?.frontmatter?.[ANSWERS]);
+  const answersNow = listOf(readProperties(snapshot)[ANSWERS]).map(String);
   const namesSittingFrom = (source: string) => (linkPath: string) =>
     app.metadataCache.getFirstLinkpathDest(linkPath, source)?.path === sitting.path;
 
@@ -120,7 +117,7 @@ export async function graduate(app: App, sitting: TFile, snapshot: string, choic
       .map((s, i) => `## ${choice.headings?.[i]?.replace(/\s+/g, ' ').trim() || s.question}\n\n${s.answer}\n`)
       .join('\n');
     const answers = answersNow.filter((entry) => choice.thread.asks.some((ask) => ask.sourceRef && sameRef(entry, ask.sourceRef)));
-    planned.push({ choice, title, path, link, body, answers });
+    planned.push({ choice, title, path, link, text: body, answers });
   }
 
   const leaving = new Set<number>();
@@ -128,38 +125,38 @@ export async function graduate(app: App, sitting: TFile, snapshot: string, choic
     for (const ask of choice.thread.asks) for (let l = ask.callout.start; l < ask.answer.end; l++) leaving.add(l);
   }
   const namesSitting = namesSittingFrom(sitting.path);
-  const remaining = retarget(lines.filter((_, i) => !leaving.has(i)).join('\n'), namesSitting, moved);
   const date = sittingName(sitting.basename).date;
+  for (const p of planned) {
+    let text = retarget(p.text, namesSitting, moved);
+    const properties: [string, string[] | string][] = [['title', p.title]];
+    if (date) properties.push(['date', date]);
+    if (p.answers.length) properties.push([ANSWERS, p.answers.map((entry) => retarget(entry, namesSitting, moved))]);
+    for (const [key, value] of properties) text = withProperty(text, key, value);
+    p.text = text;
+  }
+
+  // The Sitting's own frontmatter is retargeted with the rest of it, so an
+  // entry that leaves may read either way.
+  let left = retarget(lines.filter((_, i) => !leaving.has(i)).join('\n'), namesSitting, moved);
+  const gone = new Set(planned.flatMap((p) => p.answers.flatMap((entry) => [entry, retarget(entry, namesSitting, moved)])));
+  const before = readProperties(left);
+  const kept = listOf(before[ANSWERS]).filter((entry) => !gone.has(String(entry)));
+  left = withProperty(left, ANSWERS, kept.length ? kept : undefined);
+  left = withProperty(left, GRADUATED, [...listOf(before[GRADUATED]), ...planned.map((p) => `[[${p.link}]]`)]);
 
   const made: TFile[] = [];
   try {
     for (const p of planned) {
-      const file = await app.vault.create(p.path, retarget(p.body, namesSitting, moved));
-      made.push(file);
-      await app.fileManager.processFrontMatter(file, (fm: Record<string, unknown>) => {
-        fm['title'] = p.title;
-        if (date) fm['date'] = date;
-        if (p.answers.length) fm[ANSWERS] = p.answers.map((entry) => retarget(entry, namesSitting, moved));
-      });
+      made.push(await app.vault.create(p.path, p.text));
     }
     await app.vault.process(sitting, (data) => {
       if (data !== snapshot) throw new Refused(CHANGED);
-      return remaining;
+      return left;
     });
   } catch (e) {
     for (const file of made) await app.fileManager.trashFile(file);
     throw e;
   }
-
-  // The Sitting's own frontmatter was retargeted with the rest of it, so an
-  // entry that left may now read either way.
-  const gone = new Set(planned.flatMap((p) => p.answers.flatMap((entry) => [entry, retarget(entry, namesSitting, moved)])));
-  await app.fileManager.processFrontMatter(sitting, (fm: Record<string, unknown>) => {
-    const kept = asList(fm[ANSWERS]).filter((entry) => !gone.has(entry));
-    if (kept.length) fm[ANSWERS] = kept;
-    else delete fm[ANSWERS];
-    fm[GRADUATED] = [...asList(fm[GRADUATED]), ...planned.map((p) => `[[${p.link}]]`)];
-  });
 
   await relinkElsewhere(app, [sitting, ...made], moved, namesSittingFrom);
   return made;

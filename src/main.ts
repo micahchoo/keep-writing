@@ -1,6 +1,6 @@
 // keep-writing: the vault interviews its owner. See CONTEXT.md.
 //
-// Write surface, whole: frontmatter properties (processFrontMatter), a block
+// Write surface, whole: frontmatter properties (properties.ts), a block
 // id appended to a paragraph (blocks.ts), and `> [!ask]` callouts (asks.ts).
 //
 // Read surface: none of its own. There were two ItemViews until 2026-09-17 —
@@ -10,11 +10,12 @@
 // what a modal is for. What is left is commands.
 
 import { MarkdownView, Notice, Platform, Plugin, TFile } from 'obsidian';
-import type { App, Menu } from 'obsidian';
+import type { App, Menu, WorkspaceLeaf } from 'obsidian';
 import { CUSTOM_BANK } from './bank';
 import type { Drawn } from './bank';
+import { carryCursor } from './carried-cursor';
 import { pickAnswer, sameAnswer } from './asks';
-import type { PickedAnswer } from './asks';
+import type { FindLine, PickedAnswer } from './asks';
 import { Interview, REVISIT_FALLBACK, emptyDrawLine, jarsLine } from './interview';
 import type { Answered, Reach } from './interview';
 import { createModel, fetcher } from './model';
@@ -29,6 +30,10 @@ import type { Finding } from './doctor';
 import type { Choice } from './modals';
 import { sittingName } from './paragraphs';
 import type { Paragraph } from './paragraphs';
+import { openView, saveView } from './note-write';
+import { RETURN_TO, cursorAt, spotAt } from './place';
+import type { Cursor, Found } from './place';
+import { LeaveModal, PlaceModal, PlaceNotice, Typing, isTodaysNote } from './place-offer';
 import { formatRef } from './refs';
 import { Refused, modelFailureLine, refusalLine } from './refusal';
 import { DEFAULT_SETTINGS, KeepWritingSettingTab, keepBanksFresh, keepFoldersFresh, normalizeBankShare, readFolders } from './settings';
@@ -47,6 +52,9 @@ const FINISH = 'Finish for now';
 const MARK = 'Mark this answer done, and follow up';
 /** What MARK is called in the menu of an answer that is done already. */
 const FOLLOW_UP = 'Ask a follow-up';
+const LEAVE = 'Leave a place to return to';
+const LEAVE_WORDS = 'Leave a place, in your own words';
+const RETURN = 'Return to the place you left';
 const INSTALL = 'Choose question banks to install';
 const SET_UP = 'Set up keep-writing';
 const UPDATE = 'Add new questions to installed banks';
@@ -139,16 +147,22 @@ export default class KeepWritingPlugin extends Plugin {
   private keeping: Promise<void> | undefined;
   /** The Interview's last message. The next replaces it, so two presses never leave two on the screen. */
   private said: Notice | null = null;
+  private placeNotice!: PlaceNotice;
+  private typing = new Typing();
+  /** Words typed for a place and not saved, because the form was closed. Offered when it opens again. */
+  private placeDraft = '';
 
   override async onload(): Promise<void> {
     await this.loadSettings();
     this.register(() => { this.unloaded = true; });
     this.model = this.buildModel();
     this.interview = new Interview(this, {
-      placeCursor: (file, line) => placeCursor(this.app, file, line),
+      placeCursor: (file, find) => placeCursor(this.app, file, find),
       notice: (message) => this.say(message),
       settle: (file) => settle(this.app, file),
     });
+
+    this.registerEditorExtension(carryCursor);
 
     // A Sitting nobody has written in yet is a blank page, and the blank page
     // is the failure mode the owner named. Whoever makes the note — this
@@ -177,6 +191,8 @@ export default class KeepWritingPlugin extends Plugin {
       this.run(() => this.offerNewQuestions());
     });
 
+    this.offerPlaceWhenDue();
+
     this.addRibbonIcon('message-circle-question', 'Draw a question', () => this.run(() => this.drawQuestion()));
 
     this.addCommand({ id: 'draw-question', name: DRAW, icon: 'message-circle-question', callback: () => this.run(() => this.drawQuestion()) });
@@ -197,6 +213,23 @@ export default class KeepWritingPlugin extends Plugin {
         if (view instanceof MarkdownView) this.run(() => this.markUnderCursor(view, editor.getCursor().line));
       },
     });
+    this.addCommand({
+      id: 'leave-place',
+      name: LEAVE,
+      icon: 'bookmark',
+      editorCallback: (editor, view) => {
+        if (view instanceof MarkdownView) this.run(() => this.leavePlace(view, editor.getCursor().line));
+      },
+    });
+    this.addCommand({
+      id: 'leave-place-in-words',
+      name: LEAVE_WORDS,
+      icon: 'bookmark-plus',
+      editorCallback: (editor, view) => {
+        if (view instanceof MarkdownView) this.leavePlaceInWords(view, editor.getCursor().line);
+      },
+    });
+    this.addCommand({ id: 'return-to-place', name: RETURN, icon: 'bookmark-check', callback: () => this.run(() => this.askForPlace()) });
     this.addCommand({ id: 'set-up', name: SET_UP, callback: () => this.openSetup() });
     this.addCommand({ id: 'install-starter-bank', name: INSTALL, callback: () => this.installStarterBank() });
     this.addCommand({
@@ -239,6 +272,10 @@ export default class KeepWritingPlugin extends Plugin {
           );
           actions.push({ title: GRADUATE, icon: 'sprout', run: () => this.run(() => this.graduateThreads()) });
         }
+        actions.push(
+          { title: LEAVE, icon: 'bookmark', run: () => this.run(() => this.leavePlace(view, at)) },
+          { title: LEAVE_WORDS, icon: 'bookmark-plus', run: () => this.leavePlaceInWords(view, at) },
+        );
         addMenuActions(menu, actions, Platform.isMobile);
       }),
     );
@@ -306,15 +343,22 @@ export default class KeepWritingPlugin extends Plugin {
    */
   private async drawQuestion(): Promise<void> {
     const sitting = await this.openSitting();
-    const { drawn, jars, target } = await this.interview.draw(sitting);
+    this.placeNotice.hide();
+    const { drawn, jars, target, place } = await this.interview.draw(sitting);
     if (this.unloaded) return;
     // An empty draw still offers Ask my own: that is when the owner needs it most.
-    if (drawn.length === 0) new Notice(emptyDrawLine(jars, target, this.settings.writingFolders, this.settings.bankFolder));
+    if (drawn.length === 0 && !place) new Notice(emptyDrawLine(jars, target, this.settings.writingFolders, this.settings.bankFolder));
     const where = target ? `only ${target}` : jarsLine(jars);
-    const rows: Choice<Drawn | typeof OWN>[] = [...drawn.map(drawnChoice), OWN_ROW];
+    // A place with nothing to ask about is gone to, not asked about.
+    const only = place && !drawn[0]?.pickUp ? [placeChoice(place)] : [];
+    const rows: Choice<Drawn | Found | typeof OWN>[] = [...only, ...drawn.map((d) => drawnChoice(d, place)), OWN_ROW];
     choose(this.app, rows, where, (pick) => {
       if (pick === OWN) {
         this.run(() => this.askOwn(sitting));
+        return;
+      }
+      if ('place' in pick) {
+        this.run(() => this.returnTo(pick, sitting));
         return;
       }
       const source = pick.source;
@@ -322,7 +366,7 @@ export default class KeepWritingPlugin extends Plugin {
       // The draw chose it, not the owner: an Invitation, aimed at their
       // present. Except the pick-up, which the owner chose at the end of an
       // earlier Sitting — that one is interviewed, and reads in place.
-      else this.run(() => this.offer(sitting, source, pick.pickUp ? 'pointed' : 'picked'));
+      else this.run(() => this.offer(sitting, source, pick.pickUp ? 'pointed' : 'picked', pick.pickUp ? place : null));
     });
   }
 
@@ -355,7 +399,7 @@ export default class KeepWritingPlugin extends Plugin {
     const file = this.app.vault.getFileByPath(path);
     if (!file) return;
     await this.app.workspace.getLeaf(false).openFile(file);
-    placeCursor(this.app, file, line);
+    await placeCursor(this.app, file, () => line);
   }
 
   /**
@@ -372,7 +416,7 @@ export default class KeepWritingPlugin extends Plugin {
   }
 
   /** bonsai's questions from a paragraph, as the second chooser. */
-  private async offer(sitting: TFile, paragraph: Paragraph, reach: Reach): Promise<void> {
+  private async offer(sitting: TFile, paragraph: Paragraph, reach: Reach, place: Found | null = null): Promise<void> {
     const offer = await this.composing(() => this.interview.offerFrom(paragraph, reach));
     if (this.unloaded) return;
     // The fallback below is indistinguishable from a composed question, so a
@@ -387,7 +431,7 @@ export default class KeepWritingPlugin extends Plugin {
       this.app,
       candidates.map((c) => revisitChoice(c)),
       paragraph.title,
-      (candidate) => this.run(() => this.interview.acceptFrom(sitting, paragraph, candidate)),
+      (candidate) => this.run(() => this.interview.acceptFrom(sitting, paragraph, candidate, place)),
     );
   }
 
@@ -529,6 +573,160 @@ export default class KeepWritingPlugin extends Plugin {
         if (!this.unloaded && !signal.aborted) this.offerFollowUps(file, answered, picked, more.questions, more.error, shown);
       });
     });
+  }
+
+  // -------------------------------------------------------------------------
+  // The place to return to
+
+  /** Leave the place the cursor is at, with one press. It waits for an answer still being kept. */
+  private async leavePlace(view: MarkdownView, line: number): Promise<void> {
+    const file = view.file;
+    if (!file) return;
+    const document = view.editor.getValue();
+    const { said } = await this.inTurn(() => this.interview.leave({ file, line, document }, null));
+    this.say(said);
+  }
+
+  private leavePlaceInWords(view: MarkdownView, line: number): void {
+    const file = view.file;
+    if (!file) return;
+    const document = view.editor.getValue();
+    new LeaveModal(
+      this.app,
+      spotAt(document, line)?.excerpt ?? '',
+      this.placeDraft,
+      async (words) => {
+        const result = await this.inTurn(() => this.interview.leave({ file, line, document }, words));
+        if (result.left) this.say(result.said);
+        return result;
+      },
+      (draft) => { this.placeDraft = draft; },
+    ).open();
+  }
+
+  /** The place, asked for: any that waits, however long ago or lately it was left. */
+  private async askForPlace(): Promise<void> {
+    const sitting = this.app.workspace.getActiveFile();
+    const found = await this.interview.waiting(sitting);
+    if (this.unloaded) return;
+    this.placeNotice.hide();
+    if (!found) {
+      this.say(`No place is waiting. Leave one with “${LEAVE}”.`);
+      return;
+    }
+    new PlaceModal(this.app, found, this.placeActions(found, sitting)).open();
+  }
+
+  private placeActions(found: Found, sitting: TFile | null) {
+    return {
+      go: () => this.run(() => this.returnTo(found, sitting)),
+      drop: () => this.run(async () => {
+        const now = await this.stillWaiting(found, sitting);
+        if (now) await this.interview.drop(now);
+      }),
+    };
+  }
+
+  /** The offer can stand for hours. The place is looked for again: another device can have taken it, or moved its note. */
+  private async stillWaiting(found: Found, sitting: TFile | null): Promise<Found | null> {
+    const now = await this.interview.waiting(sitting);
+    if (now?.place.left === found.place.left) return now;
+    this.say('This place does not wait any more. It was taken or dropped, its note is gone, or a newer place was left.');
+    return null;
+  }
+
+  private async returnTo(found: Found, sitting: TFile | null): Promise<void> {
+    const now = await this.stillWaiting(found, sitting);
+    if (!now) return;
+    const { place, file } = now;
+    await this.interview.take(now);
+    await this.showForWriting(file);
+    await moveCursor(this.app, file, (text) => cursorAt(text, now.there ? place : NOWHERE));
+    // The offer that held their words has closed, and they are what to write from.
+    if (place.words || !now.there) new Notice(`You left: “${now.says}”`, WORDS_MS);
+  }
+
+  /**
+   * The pane that has the note open, and else this one. A second pane on a note is merged with the first by guesswork while
+   * the owner types: on a slow computer, words came twice (9 of 50, 2026-12-23).
+   */
+  private async showForWriting(file: TFile): Promise<void> {
+    const { workspace } = this.app;
+    const shows = (leaf: WorkspaceLeaf | null | undefined): boolean => leaf?.getViewState().state?.file === file.path;
+    const active = workspace.getActiveViewOfType(MarkdownView)?.leaf;
+    const open = active && shows(active) ? active : workspace.getLeavesOfType('markdown').find(shows);
+    if (!open) {
+      await workspace.getLeaf(false).openFile(file, { state: { mode: 'source' } });
+      return;
+    }
+    const state = open.getViewState();
+    if (state.state?.mode !== 'source') await open.setViewState({ ...state, state: { ...state.state, mode: 'source' } });
+    await workspace.revealLeaf(open);
+    workspace.setActiveLeaf(open, { focus: true });
+  }
+
+  /**
+   * Offer the place at a return: today's note is opened, the owner comes back
+   * to it, or a sync brings a place while it is open. Never while they write:
+   * a save of their own words is a change of the note too, and half an hour
+   * into a sitting it brought up the place left at its start (2026-12-22). Only
+   * the note that changed is looked at, so writing costs nothing.
+   */
+  private offerPlaceWhenDue(): void {
+    this.placeNotice = new PlaceNotice(this.app);
+    this.register(() => this.placeNotice.hide());
+    const { workspace, metadataCache } = this.app;
+    const due = (): void => this.run(() => this.offerPlace());
+    workspace.onLayoutReady(() => {
+      this.registerEvent(workspace.on('file-open', (file) => {
+        this.placeNotice.hide();
+        if (file) due();
+      }));
+      this.registerEvent(metadataCache.on('changed', (_file, _text, cache) => {
+        if (cache.frontmatter?.[RETURN_TO] !== undefined) due();
+      }));
+      // At startup the index is read after the layout.
+      const first = metadataCache.on('resolved', () => {
+        metadataCache.offref(first);
+        due();
+      });
+      this.registerEvent(first);
+      due();
+    });
+    const watch = (win: Window): void => {
+      this.registerDomEvent(win, 'focus', due);
+      // Away from the desk with the note in front: the first move of the hand is the return.
+      this.registerDomEvent(win.document, 'pointermove', () => { if (this.typing.back()) due(); }, { passive: true });
+      this.registerDomEvent(win.document, 'visibilitychange', due);
+      this.registerDomEvent(win.document, 'beforeinput', (e) => {
+        const at = e.target as Node | null;
+        // The text, a property or the title of a note, or the words for a place. Not a search, or the name of a note to open.
+        if (!at?.instanceOf(HTMLElement) || !at.closest('.workspace-leaf-content[data-type="markdown"], .kw-leave')) return;
+        const file = workspace.activeEditor?.file;
+        if (file) this.typing.in(file.path);
+        // They have begun without it.
+        this.placeNotice.hide();
+      });
+    };
+    watch(workspace.containerEl.win);
+    this.registerEvent(this.app.vault.on('rename', (file, from) => this.typing.renamed(from, file.path)));
+    this.registerEvent(workspace.on('window-open', (_, win) => watch(win)));
+  }
+
+  private async offerPlace(): Promise<void> {
+    const now = new Date();
+    const here = (): TFile | null => {
+      const file = this.app.workspace.getActiveFile();
+      return isTodaysNote(this.app, file, this.settings.sittingsFolder, now) ? file : null;
+    };
+    const sitting = here();
+    if (!sitting || activeDocument.hidden) return;
+    const found = await this.interview.offeredPlace(sitting);
+    if (!found || this.unloaded || here()?.path !== sitting.path || !this.placeNotice.allows(found.place.left, now)) return;
+    if (this.typing.goesOn([sitting.path, found.place.holder.path])) return;
+    // On a phone one notice stands in front of the next.
+    this.said?.hide();
+    this.placeNotice.show(found, this.placeActions(found, sitting));
   }
 
   /**
@@ -690,7 +888,12 @@ export default class KeepWritingPlugin extends Plugin {
 const OWN = Symbol('ask my own');
 const OWN_ROW: Choice<typeof OWN> = { value: OWN, title: 'Ask my own…', note: 'search every bank, or write a new question', sticky: true };
 
-function drawnChoice(drawn: Drawn): Choice<Drawn> {
+/** Pure: a place there is nothing to ask about, as a row that goes there. */
+function placeChoice(place: Found): Choice<Found> {
+  return { value: place, title: place.says || place.file.basename, note: `where you said to pick up · ${place.file.basename}` };
+}
+
+function drawnChoice(drawn: Drawn, place: Found | null): Choice<Drawn> {
   if (drawn.source.kind === 'question') {
     const parts = [drawn.source.register, formatRef(drawn.source.ref)];
     if (drawn.due) parts.push(`due ${drawn.due}`);
@@ -698,6 +901,8 @@ function drawnChoice(drawn: Drawn): Choice<Drawn> {
   }
   const { text, title, meta } = drawn.source;
   const what = drawn.pickUp ? 'where you said to pick up' : 'revisit';
+  const words = drawn.pickUp && place?.place.words;
+  if (words) return { value: drawn, title: words, note: [what, title, ...meta, `“${place.place.excerpt}”`].join(' · ') };
   return { value: drawn, title: text.replace(/\s+/g, ' ').trim(), note: [what, title, ...meta].join(' · ') };
 }
 
@@ -708,18 +913,65 @@ function revisitChoice(candidate: RevisitCandidate): Choice<RevisitCandidate> {
   return row;
 }
 
+/** Long enough to read a few sentences of one's own. */
+const WORDS_MS = 12_000;
+
+/** Longest wait for an open editor to show what was just written to its note. */
+const CATCH_UP_MS = 1500;
+
 /**
- * Put the cursor at a line of a note. False when the owner is looking at
- * something else, so the caller can say where the Ask landed instead.
+ * Put the cursor where `find` says. Obsidian writes a note first and shows it
+ * in the editor a moment later: a cursor placed in between landed on the new
+ * question's own line, and what was typed broke the callout. False when the
+ * owner is looking at something else, so the caller can say where it went.
  */
-function placeCursor(app: App, file: TFile, line: number): boolean {
-  const view = app.workspace.getActiveViewOfType(MarkdownView);
-  if (view?.file?.path !== file.path) return false;
-  view.editor.setCursor({ line, ch: 0 });
-  view.editor.scrollIntoView({ from: { line, ch: 0 }, to: { line, ch: 0 } }, true);
-  view.editor.focus();
-  return true;
+async function moveCursor(app: App, file: TFile, find: (text: string) => Cursor | null): Promise<boolean> {
+  const until = Date.now() + CATCH_UP_MS;
+  for (;;) {
+    const view = app.workspace.getActiveViewOfType(MarkdownView);
+    if (view?.file?.path !== file.path) return false;
+    const at = find(view.editor.getValue());
+    if (at) {
+      const { room } = at;
+      if (room) view.editor.replaceRange('\n'.repeat(room.lines), { line: room.line, ch: view.editor.getLine(room.line).length });
+      view.editor.setCursor(at);
+      view.editor.scrollIntoView({ from: at, to: at }, true);
+      view.editor.focus();
+      await keepFocus(view);
+      return true;
+    }
+    if (Date.now() >= until) return false;
+    await new Promise((resolve) => { window.setTimeout(resolve, 15); });
+  }
 }
+
+/** Tries, a moment apart, to see whether the focus stayed. */
+const FOCUS_TRIES = 5;
+const FOCUS_MS = 30;
+
+/**
+ * A note opened with its cursor in a table gives the focus to a cell. The cell
+ * goes away when the cursor leaves the table, and `editor.focus()` still means
+ * that cell (Obsidian 1.13.3, `activeCM`): what was typed then went nowhere. So
+ * when nothing has the focus, the text itself gets it.
+ */
+async function keepFocus(view: MarkdownView): Promise<void> {
+  const { ownerDocument } = view.containerEl;
+  for (let i = 0; i < FOCUS_TRIES; i++) {
+    await new Promise((resolve) => { window.setTimeout(resolve, FOCUS_MS); });
+    if (ownerDocument.activeElement === ownerDocument.body) view.contentEl.querySelector<HTMLElement>('.cm-content')?.focus();
+  }
+}
+
+function placeCursor(app: App, file: TFile, find: FindLine): Promise<boolean> {
+  return moveCursor(app, file, (text) => {
+    const line = find(text);
+    return line === null ? null : { line, ch: 0 };
+  });
+}
+
+/** A place with no paragraph, or whose paragraph is gone: the end of the note. */
+const NOWHERE = { id: null, excerpt: '' };
 
 /** Longest wait for Obsidian to read a saved note back. Past it, what is there is checked as it stands. */
 const SETTLE_MS = 2000;
@@ -730,10 +982,7 @@ const SETTLE_MS = 2000;
  * agree. Nothing to save is no wait at all.
  */
 async function settle(app: App, file: TFile): Promise<void> {
-  const views = app.workspace.getLeavesOfType('markdown').map((leaf) => leaf.view);
-  // The note can be open in two panes, each with words the other has not seen. The owner is in the active one.
-  const active = app.workspace.getActiveViewOfType(MarkdownView);
-  const view = [active, ...views].find((v): v is MarkdownView => v instanceof MarkdownView && v.file?.path === file.path);
+  const view = openView(app, file);
   if (!view) return;
   const plain = (text: string): string => text.replace(/\r\n/g, '\n');
   if (plain(view.getViewData()) === plain(await app.vault.cachedRead(file))) return;
@@ -743,7 +992,7 @@ async function settle(app: App, file: TFile): Promise<void> {
   const ref = metadataCache.on('changed', (f) => { if (f.path === file.path) done(); });
   const timer = window.setTimeout(done, SETTLE_MS);
   try {
-    await view.save();
+    await saveView(view, file);
     await indexed;
   } finally {
     window.clearTimeout(timer);

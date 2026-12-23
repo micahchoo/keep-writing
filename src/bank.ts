@@ -203,10 +203,9 @@ export interface Drawn {
   /** Absolute due date, when a bank question carries one. */
   due?: string;
   /**
-   * This row is the Bookmark's answer: at the end of an earlier Sitting the
-   * owner wrote where to pick up, and this is what they wrote. It comes from
-   * `next` rather than from either jar, it is offered first, and it is
-   * interviewed as `pointed` — they chose it, the draw only remembered.
+   * This row is the place the owner left to return to (place.ts), not from
+   * either jar. It is offered first, and it is interviewed as `pointed`: they
+   * chose it, the draw only remembered.
    */
   pickUp?: true;
 }

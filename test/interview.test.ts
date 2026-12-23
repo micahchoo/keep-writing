@@ -107,8 +107,10 @@ function open(notes: Record<string, string>, model: Model = OFF, hooks: VaultHoo
     model,
   };
   const interview = new Interview(host, {
-    placeCursor: (file, line) => {
+    placeCursor: (file, find) => {
       if (!surface.landing) return false;
+      const line = find(v.text(file.path));
+      if (line === null) return false;
       surface.cursors.push({ path: file.path, line });
       return true;
     },
@@ -754,7 +756,7 @@ describe('answering', () => {
   // at that interface. This is the CHAINING: marking runs it. It lived inside
   // markAnswered until 2026-09-17, where a callout parser had to know what a
   // Bank Role was.
-  test('marking a Bookmark answer writes `next` on the Sitting’s Target', async () => {
+  test('marking a Bookmark answer leaves a place in the Sitting', async () => {
     const { v, interview } = open({
       [TODAY]: [
         '---',
@@ -774,7 +776,7 @@ describe('answering', () => {
         '---\nkind: bank\n---\n\n- where should we pick up? #register/intention #role/bookmark ^bm1\n',
     });
     await interview.markAt({ file: v.file(TODAY), line: 9, document: v.text(TODAY) });
-    expect(v.frontmatter('Domains/Blender.md')['next']).toMatch(/^\[\[Sittings\/2026-09-15#\^/);
+    expect((v.frontmatter(TODAY)['return-to'] as string[])[0]).toMatch(/^\[\[Sittings\/2026-09-15#\^[a-z0-9]{6}\|With the hips\./);
   });
 
   // The command's half: the note and the line, read where the editor still
@@ -903,7 +905,7 @@ describe('finishing', () => {
     const { model, seen } = recordingModel({ followUps: ['which key?'] });
     const { v, interview } = open(day('## Closing', '', '> [!ask] where should we pick up?', '> from [[Bank/lab#^bm1]]', '', 'The shed.'), model);
     await interview.finish(at(v, 'The shed.'));
-    expect(v.frontmatter('me.md')['next']).toMatch(/^\[\[Sittings\/2026-09-15#\^/);
+    expect((v.frontmatter(TODAY)['return-to'] as string[])[0]).toMatch(/^\[\[Sittings\/2026-09-15#\^[a-z0-9]{6}\|The shed\./);
     expect(seen.followUp).toHaveLength(0);
   });
 
@@ -1362,5 +1364,91 @@ describe('Ask my own — a new question', () => {
     expect(v.text(CUSTOM)).toBe(mine);
     expect(asksIn(v, TODAY)).toEqual([]);
     expect(surface.notices.at(-1)).toContain('kind: bank');
+  });
+});
+
+// ---------------------------------------------------------------------------
+
+describe('what a link may change in the properties', () => {
+  const Y = ['---', '# what this note is for', 'tags: [shed, "keys"]   # two of them', "title: 'The shed'", '', 'mood:    quiet', '---'];
+  const note = (...head: string[]) => ({
+    [TODAY]: [...head, '## Asked', '', '> [!ask] what is in the drawer?', '> from [[Bank/lab#^b1]]', '', 'A brass key.', ''].join('\n'),
+    'Bank/lab.md': '---\nkind: bank\n---\n\n- what is in the drawer? #register/artifact ^b1\n',
+  });
+  const finish = async (notes: Record<string, string>) => {
+    const { v, interview, surface } = open(notes);
+    const document = v.text(TODAY);
+    const kept = await interview.finish({ file: v.file(TODAY), line: document.split('\n').indexOf('A brass key.'), document });
+    return { v, kept, notices: surface.notices, document };
+  };
+
+  test('one property is written; comments, quotes and spaces stay', async () => {
+    const { v, kept, document } = await finish(note(...Y));
+    expect(kept).toBe(true);
+    expect(v.text(TODAY).replace('answers:\n  - "[[Bank/lab#^b1]]"\n', '').replace(/ \^[a-z0-9]{6}$/m, '')).toBe(document);
+    expect(v.writes).toHaveLength(1);
+  });
+
+  test('properties that cannot be read: no id, no link, and the reason in plain words', async () => {
+    const { v, kept, notices } = await finish(note('---', 'title: "The shed', 'tags: [a', '---'));
+    expect(kept).toBe(false);
+    expect(v.writes).toHaveLength(0);
+    expect(notices).toEqual(['The properties at the top of this note cannot be read, so nothing was written. Look for a missing quote or bracket, or a name used twice, then try again.']);
+  });
+});
+
+describe('a place to return to', () => {
+  const OLD = 'Sittings/2026-09-14.md';
+  const placed = (text: string, words?: string): Record<string, string> => ({
+    [TODAY]: EMPTY_SITTING,
+    [OLD]: ['---', 'return-to:', `  - "[[Sittings/2026-09-14#^y1|${text}]]"`, '  - "2026-09-14T21:00:00+00:00"', '  - "waiting"', ...(words ? [`  - "${words}"`] : []), '---', '', `${PARAGRAPH} ^y1`, ''].join('\n'),
+  });
+
+  test('what was typed a moment ago is what is returned to, and the message names it', async () => {
+    const { v, interview, surface } = open({ [TODAY]: '' });
+    const document = 'The latch was cold.\n';
+    surface.unsaved = () => v.app.vault.process(v.file(TODAY), () => document);
+    expect(await interview.leave({ file: v.file(TODAY), line: 0, document }, null)).toEqual({ left: true, said: 'Place left: “The latch was cold.” Your next sitting can start there.' });
+    expect(v.text(TODAY)).toEndWith(document);
+  });
+
+  test('left a moment ago, it waits for whoever asks and is not offered', async () => {
+    const { v, interview } = open({ [TODAY]: 'The latch was cold.\n' });
+    await interview.leave({ file: v.file(TODAY), line: 0, document: v.text(TODAY) }, 'her hands');
+    expect(await interview.offeredPlace(v.file(TODAY))).toBeNull();
+    expect((await interview.waiting(null))?.says).toBe('her hands');
+  });
+
+  test('the draw offers it first; asked about, it is taken', async () => {
+    const { v, interview } = open(placed('I rig', 'the hips'));
+    const { drawn, place } = await interview.draw(v.file(TODAY));
+    expect(drawn[0]?.pickUp).toBe(true);
+    expect(place?.says).toBe('the hips');
+    await interview.acceptFrom(v.file(TODAY), drawn[0]?.source as Paragraph, { question: 'why the hips?' }, place);
+    expect(asksIn(v, TODAY)[0]?.sourceRef).toBe('Sittings/2026-09-14#^y1');
+    expect((await interview.draw(v.file(TODAY))).place).toBeNull();
+  });
+
+  test('with its paragraph gone, the draw still has its words', async () => {
+    const notes = placed('A line that is not here any more', 'the hips');
+    notes[OLD] = (notes[OLD] ?? '').replace(`${PARAGRAPH} ^y1`, 'Something else.');
+    const { v, interview } = open(notes);
+    const { drawn, place } = await interview.draw(v.file(TODAY));
+    expect(place).toMatchObject({ says: 'the hips', there: false });
+    expect(drawn.every((d) => d.pickUp === undefined)).toBe(true);
+  });
+
+  test('finishing a closing answer again does not put its place before a newer one', async () => {
+    const { v, interview } = open({
+      [TODAY]: '## Closing\n\n> [!ask] where should we pick up?\n> from [[Bank/lab#^bm1]]\n\nThe shed.\n',
+      'Bank/lab.md': '---\nkind: bank\n---\n\n- where should we pick up? #register/intention #role/bookmark ^bm1\n',
+      'New.md': 'The wall.\n',
+    });
+    const at = () => ({ file: v.file(TODAY), line: v.text(TODAY).split('\n').findIndex((l) => l.startsWith('The shed.')), document: v.text(TODAY) });
+    await interview.finish(at());
+    await new Promise((r) => setTimeout(r, 1100));
+    await interview.leave({ file: v.file('New.md'), line: 0, document: 'The wall.\n' }, null);
+    await interview.finish(at());
+    expect((await interview.waiting(null))?.says).toBe('The wall.');
   });
 });

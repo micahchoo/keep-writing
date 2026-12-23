@@ -124,17 +124,42 @@ With all five included banks available, these numbers are also percentages of sa
 
 Put `about: "[[some note]]"` in a daily note's frontmatter and the bank closes: only that note's paragraphs are drawn.
 
-## Picking up tomorrow
+## Leave a place to return to
 
-Tag one bank question `#role/bookmark` — "where should we pick up?" is the one this vault uses — and keep it at the end of your daily note template. Answer it, mark it done, and the answer's address is written as `next`:
+When you stop, leave a place, and the next sitting can start there. It works in any note, with nothing to set up and no model.
+
+- **Leave a place to return to** takes one press. The place is the paragraph the cursor is in, or the nearest one above it.
+- **Leave a place, in your own words** opens a small form first. Write what you want to come back to: "her hands on the latch, then what my uncle said".
+
+The message **Place left** comes only after the note is read back from disk, twice, with the place in it. If it cannot be saved, the message says why, and the form keeps your words.
+
+**When you come back** to today's daily note, half an hour later or weeks later, a notice shows your words and where you left them. It does not come while you write: half an hour must have passed since you last typed in today's note or in the note that holds the place. Typing in their titles or properties counts too, and so does the form for a place.
+
+- **Go there** goes to the pane that has the note open, or opens it, with the cursor at the end of that paragraph. If you stopped at a question you had answered, it is at the end of the answer. After an open question, a quote, code, a table or a heading, it is on an empty line of its own, so that what you type does not become part of them. When there are too few empty lines, they are added; one undo takes them out.
+- **Later** puts it off. So does starting to type. It is offered at most once a day, and on three days at most on each device. A notice that was there for less than four seconds does not count.
+- **Drop it** ends it.
+
+A place you put off is still the first row of **Draw a question**, and **Return to the place you left** shows it at any time. If you pick it in the draw, you get a question about that paragraph, as before.
+
+Today's daily note is a note in your daily notes folder, or in the folder of Obsidian's Daily notes plugin, that has today's date in its name or was made today. If your daily notes are at the top of the vault, the name must hold the date as 2026-12-22. Without a daily note, use **Return to the place you left**.
+
+One place waits at a time: the newest. When you leave a new one, it takes over, wherever the old one was. The old one is not offered again, also not after you take or drop the new one. If you delete the `return-to` property of the new one, the old one waits again.
+
+The place is kept in the properties of the note you were in, so it goes wherever the note goes:
 
 ```yaml
----
-next: "[[Sittings/2026-09-16#^a4f201]]"
----
+return-to:
+  - "[[Sittings/2026-12-22#^kw-0x3f9a1|The latch was always cold]]"
+  - "2026-12-22T18:40:05+05:30"
+  - "waiting"
+  - "her hands on the latch"
 ```
 
-On `me.md`, or on the note your day was `about`. The next day's draw offers that paragraph first, reads it as something you chose rather than something it found, and puts what you wrote under the question. It stops offering it once you answer it, or the next time you leave a bookmark.
+The paragraph itself gets no mark. It is found by its id if it has one, or by its words, so you can write on in it, move it, or rename the note. If it is gone, you still see the words you left. A place you took or dropped stays there with `taken` or `dropped`; you can delete the property. If you leave another place in the same note, the words you wrote for the earlier one move to the end of the list, so they are not lost.
+
+**The closing question.** Tag one bank question `#role/bookmark`, such as "where should we pick up?", and keep it at the end of your daily note template. When you finish its answer, the answer becomes the place. Until 0.10.0 this was written as `next` on `me.md` or on the note the day was `about`, and without either it was not kept. A `next` you already have is still offered, until you leave a newer place.
+
+On a day with `about`, a place left on an earlier day about the same note comes first.
 
 ## The three model jobs
 
@@ -195,7 +220,7 @@ A graduated piece has no `status`, so it is drawn as the piece you are writing, 
 
 The plugin never writes a sentence into your notes that you did not type. Its entire write surface is five things:
 
-1. **Frontmatter properties** — via Obsidian's own `processFrontMatter`.
+1. **Its own frontmatter properties**: `answers`, `return-to`, `graduated`, and `shipped` in a bank. Every other property, comment and quote mark stays as you typed it. If the properties at the top of the note cannot be read, nothing is written and the message says so.
 2. **A block id** appended to your answer (` ^a1b2c3`), in your daily note. No existing character changes.
 3. **A `> [!ask]` callout**, at the end of the `## Asked` section, with the paragraph it asks about quoted under it.
 4. **Your own question**, as you typed it, at the end of `Bank/Custom.md` — only when you choose **New question**.
@@ -211,7 +236,7 @@ There is no code path that inserts, edits or rewords prose. The body of a note i
 When you have written enough, put the cursor in the answer, or on its question, and run **Finish for now**. The message **Answer kept, and linked to its question** says that it is done. The answer gets a block id, and the note gets a link to the question under `answers`. The model is not called, whether AI questions are on or off, and no question comes after.
 
 - You do not have to wait for Obsidian to save. What you typed a moment ago is part of the answer.
-- If the closing question is the one you answered, its place for tomorrow is written too.
+- If the closing question is the one you answered, the answer becomes the place your next sitting can start from.
 - On an answer that is already kept, it says so and leaves the answer as it is.
 - With nothing written, it says so, and the question stays open.
 - If a follow-up is still being composed, finishing stops it. The list of questions does not open.

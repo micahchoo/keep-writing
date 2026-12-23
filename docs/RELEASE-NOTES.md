@@ -1,3 +1,27 @@
+# 0.10.0
+
+- **Leave a place to return to** keeps where you stopped, with one press, in any note. **Leave a place, in your own words** lets you say what you want to come back to. Both are in the command palette and the right-click menu, and can go in the phone toolbar. No model is called and nothing has to be set up.
+- When you come back to today's daily note, half an hour later or weeks later, it offers the place with your words: **Go there**, **Later** or **Drop it**. It does not come while you write in a note, in its title or properties, or in the form for a place, and it goes away when you start to type. It asks at most once a day, on three days at most on each device. After that the place waits in the draw and in **Return to the place you left**.
+- **Go there** puts the cursor at the end of the words you stopped at, in the pane that already has the note open if there is one. After a question, a quote, code, a table or a heading, it puts the cursor on an empty line of its own, and adds empty lines when there are too few.
+- One place waits at a time: the newest. When you leave a new one, an older one is not offered again, also not after you take the new one, unless you delete the property of the new one. Words of your own that you wrote for an earlier place in the same note stay in its properties.
+- The place is found by its words or its id after you edit, rename or move the note. If the paragraph is gone, you still see the words you left.
+- The answer to a closing question such as "where should we pick up?" is now always kept as the place. Until now it was lost without a message in a vault with no `me.md` when the day was not about one note. A bookmark you already have is still offered, until you leave a place.
+- When an answer is linked, the other properties of the note stay as you typed them: comments, quotes, order and lists. Until now comments were deleted.
+- When the properties of a note cannot be read, nothing is written and the message says so. Until now the answer got an id without its link, and an error in code was shown.
+- After you draw a question into a note, the cursor is on the empty line under the new question. Until now it could be on the question itself, and typing broke it.
+- One undo takes back a finished answer, and a second one the place that a closing answer left. What you type after you finish is an undo step of its own, except the end of a word that an input method was still building. Until now a finished answer took two undos.
+- An answer followed directly by a table is no longer called "not kept" when it was.
+
+Known limits. The first two are the same in 0.9.1:
+
+- When a sync tool writes into a note in the same moment in which you finish an answer there, lines from the sync can be lost. In a test that wrote at exactly that moment, this happened in 12 of 320 runs.
+- When a note is open in two panes, the last letters that you type in one pane just before you finish an answer in the other can be lost.
+- After **Go there**, wait until the other note is on the screen before you type. Keys that you press before that go to the note you were in.
+
+Tested with simulated input methods, and in phone emulation. Not tested with a real phone or a real Hindi or Malayalam keyboard.
+
+Requires Obsidian 1.13.0 or later.
+
 # 0.9.1
 
 - Fixed: the source did not install with npm 11, so Obsidian's automated plugin review could not build it. The plugin works as 0.9.0 does.

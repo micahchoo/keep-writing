@@ -22,6 +22,7 @@
 
 import { normalizePath } from 'obsidian';
 import type { App } from 'obsidian';
+import { withProperty } from './properties';
 
 export interface StarterNote {
   /** File name inside the Bank folder, extension included. */
@@ -60,9 +61,8 @@ export async function installBank(app: App, bankFolder: string, notes: StarterNo
       skipped.push(note.name);
       continue;
     }
-    const file = await app.vault.create(path, note.markdown);
     const mark = markList(highest(shippedLines(note.markdown)));
-    if (mark.length) await app.fileManager.processFrontMatter(file, (fm: Record<string, unknown>) => { fm[MARK] = mark; });
+    await app.vault.create(path, mark.length ? withProperty(note.markdown, MARK, mark) : note.markdown);
     written.push(note.name);
   }
   return { written, skipped };
@@ -242,9 +242,8 @@ export async function updateBanks(
     let done = preview;
     await app.vault.process(file, (text) => {
       done = updateNote(text, markInText(text), note.markdown);
-      return done.text;
+      return withProperty(done.text, MARK, done.mark);
     });
-    await app.fileManager.processFrontMatter(file, (fm: Record<string, unknown>) => { fm[MARK] = done.mark; });
     if (done.added) reached.push({ name: note.name, added: done.added });
   }
   return reached;

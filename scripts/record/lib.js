@@ -2,7 +2,9 @@
 (() => {
   const r = window.require('@electron/remote');
   const fs = window.require('fs');
-  const DIR = '/mnt/Ghar/2TA/DevStuff/notebook/.kw-capture';
+  // Outside the vault, so that Obsidian does not index the frames.
+  const DIR = window.require('path').join(window.require('os').tmpdir(), 'kw-capture');
+  fs.mkdirSync(DIR, { recursive: true });
   const K = (window.__kw = { frames: [], state: 'idle', log: [] });
   K.sleep = (ms) => new Promise((res) => setTimeout(res, ms));
   K.frame = async (name, seconds) => {

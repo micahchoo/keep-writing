@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { appendAsk, markAnswered, parseAsks, questionsAbout } from '../src/asks';
+import { appendAsk, keptId, markAnswered, parseAsks, questionsAbout } from '../src/asks';
 import type { Ask } from '../src/asks';
 import { fakeVault } from './fake-vault';
 
@@ -283,4 +283,12 @@ test('marking writes no registers', async () => {
   await markAnswered(v.app, v.file(SITTING), parseAsks(v.text(SITTING))[0] as Ask);
   expect(v.frontmatter(SITTING)['answers']).toBeDefined();
   expect(v.frontmatter(SITTING)['registers']).toBeUndefined();
+});
+
+// Said to be "not kept" though the id and the link were both written.
+test('an answer that runs into a table is known by the id after the table', () => {
+  const kept = (answer: string) => keptId(parseAsks(`> [!ask] q\n> from [[B#^1]]\n\n${answer}\n`, () => true)[0] as Ask);
+  expect(kept('Things:\n| a | b |\n|---|---|\n| 1 | 2 | ^t1')).toBe('t1');
+  expect(kept('Things: ^p1\n| a | b |\n|---|---|\n| 1 | 2 |')).toBe('p1');
+  expect(kept('- one\n- two ^mine')).toBeNull();
 });

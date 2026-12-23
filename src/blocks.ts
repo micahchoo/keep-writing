@@ -7,6 +7,7 @@
 // none. The tests measured the twin that did not ship.
 
 import type { App, CachedMetadata } from 'obsidian';
+import { carriedEnd, writeNote } from './note-write';
 import { Refused } from './refusal';
 import { isVirtual, newBlockId, paragraphTexts, refOf, stripBlockDecoration, virtualId } from './refs';
 import type { Ref } from './refs';
@@ -110,12 +111,14 @@ export async function addressSource(app: App, source: Source): Promise<{ ref: Re
 /**
  * Give the block a real id, appended to its last line. Only an ANSWER is
  * given one (asks.ts#markAnswered), in a Sitting the plugin keeps; a source is
- * addressed by `addressSource` and never written.
+ * addressed by `addressSource` and never written. `also` is a second change to
+ * the note in the same write, so that both are made or neither is.
  */
 export async function ensureSourceBlockId(
   app: App,
   source: Source,
   find?: FindAnswer,
+  also: (text: string) => string = (text) => text,
 ): Promise<Ref> {
   const wanted = source.ref.blockId;
   if (wanted && isVirtual(app.metadataCache.getFileCache(source.file), wanted)) return (await addressSource(app, source)).ref;
@@ -123,15 +126,25 @@ export async function ensureSourceBlockId(
   const id = present ?? newBlockId(cache);
   // An id already there and nothing to check inside the write: no write at all.
   if (present && !find) return refOf(source.file, id);
-  await app.vault.process(source.file, (data) => {
-    if (data !== content) throw find ? new NotAParagraph(NOTE_CHANGED) : changed();
-    if (present) return data;
-    const last = lines[para.end];
-    if (last === undefined || !last.trim()) throw changed();
-    const cr = last.endsWith('\r') ? '\r' : '';
-    lines[para.end] = (cr ? last.slice(0, -1) : last) + ` ^${id}` + cr;
-    return lines.join('\n');
+  const refuse = () => (find ? new NotAParagraph(NOTE_CHANGED) : changed());
+  const last = lines[para.end];
+  if (!last?.trim()) throw changed();
+  const end = lines.slice(0, para.end + 1).join('\n').length - (last.endsWith('\r') ? 1 : 0);
+  const below = lines[para.end + 1];
+  const written = await writeNote(app, source.file, (data) => {
+    if (!find && data !== content) throw refuse();
+    // The owner may be typing on. The id goes to the end of the line as it is by now, if the block still ends there.
+    const at = carriedEnd(content, end, data);
+    if (at === null) throw refuse();
+    if (present) {
+      if (!data.slice(0, at).endsWith(`^${id}`)) throw refuse();
+      return also(data);
+    }
+    const next = data.slice(at).split('\n')[1];
+    if (next?.trim() && next !== below && !STARTS_A_BLOCK.test(next)) throw refuse();
+    return also(`${data.slice(0, at)} ^${id}${data.slice(at)}`);
   });
+  if (!written) throw refuse();
   return refOf(source.file, id);
 }
 

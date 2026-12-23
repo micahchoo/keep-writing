@@ -16,7 +16,8 @@
 
 import type { App, TFile } from 'obsidian';
 import { STARTS_A_BLOCK, ensureSourceBlockId } from './blocks';
-import { answeredKeys, linkAnswer } from './links';
+import { answeredKeys, withAnswer } from './links';
+import { writeNote } from './note-write';
 import { refusalLine } from './refusal';
 import { formatRef, keyOfRef, parseRef, refOf, stripBlockDecoration } from './refs';
 import type { Ref } from './refs';
@@ -265,9 +266,13 @@ export function headingReason(document: string, line: number): string | null {
 export function keptId(ask: Ask): string | null {
   if (!ask.answered || !ask.firstParagraphText) return null;
   const [first = '', ...rest] = ask.firstParagraphText.split('\n');
-  const next = rest.findIndex((l) => STARTS_A_BLOCK.test(l));
-  const block = [first, ...(next < 0 ? rest : rest.slice(0, next))].join('\n');
-  return /\s\^([A-Za-z0-9-]+)\s*$/.exec(block)?.[1] ?? null;
+  const idBefore = (ends: (line: string) => boolean): string | null => {
+    const next = rest.findIndex(ends);
+    const block = [first, ...(next < 0 ? rest : rest.slice(0, next))].join('\n');
+    return /\s\^([A-Za-z0-9-]+)\s*$/.exec(block)?.[1] ?? null;
+  };
+  // Obsidian reads a table right under a line as one block with it, and the id goes after its last row.
+  return idBefore((l) => STARTS_A_BLOCK.test(l)) ?? idBefore((l) => STARTS_A_BLOCK.test(l) && !/^\s*\|/.test(l));
 }
 
 export interface AskOptions {
@@ -341,21 +346,41 @@ export function appendAsk(
   return { text: lines.join('\n'), cursorLine: insertAt + block.length - 1 };
 }
 
-/** Write an Ask into a Sitting. Returns the line where the answer should start. */
+/** Finds the line where an answer starts, in whatever text the editor holds; null while the Ask is not in it. */
+export type FindLine = (text: string) => number | null;
+
+/**
+ * Pure: where to write the answer to an Ask just added. The editor shows the
+ * note as it was for a moment after a write, and a line number from the new
+ * text then names the question itself. So the Ask is looked for: the last of
+ * its kind in its section, once there are as many as were written.
+ */
+function answerLine(question: string, sourceRef: string, count: number): FindLine {
+  return (text) => {
+    const twins = twinsOf(asksInSection(text), { question, sourceRef });
+    const ask = twins.at(-1);
+    return ask && twins.length >= count ? ask.callout.end + 2 : null;
+  };
+}
+
+/** Write an Ask into a Sitting. Returns how to find the line where the answer should start. */
 export async function insertAsk(
   app: App,
   file: TFile,
   question: string,
   sourceRef: Ref,
   opts: AskOptions = {},
-): Promise<number> {
-  let cursorLine = 0;
-  await app.vault.process(file, (data) => {
-    const r = appendAsk(data, question, formatRef(sourceRef), opts);
-    cursorLine = r.cursorLine;
-    return r.text;
-  });
-  return cursorLine;
+): Promise<FindLine> {
+  const ref = formatRef(sourceRef);
+  let count = 1;
+  const add = (data: string): string => {
+    const { text } = appendAsk(data, question, ref, opts);
+    count = twinsOf(asksInSection(text), { question: question.trim(), sourceRef: ref }).length;
+    return text;
+  };
+  // Written from outside in the same moment: the file is read and written again as one step.
+  if (!(await writeNote(app, file, add))) await app.vault.process(file, add);
+  return answerLine(question.trim(), ref, count);
 }
 
 /**
@@ -396,7 +421,7 @@ export type Marked = { kind: 'ok'; ref: Ref } | { kind: 'refused'; reason: strin
 
 /**
  * Mark an Ask's answer done: give its first paragraph a block id and link it
- * `answers` -> source. Whatever Closing move the source calls for runs after
+ * `answers` -> source, in one write. Whatever Closing move the source calls for runs after
  * this, in the Interview (closing.ts#runClosing), beside the other thing that
  * happens once an answer is linked.
  */
@@ -417,10 +442,9 @@ export async function markAnswered(app: App, file: TFile, ask: Ask): Promise<Mar
         .map((a) => a.firstParagraph?.start);
       // Asked twice and answered in the same words: only the place tells them apart.
       return (starts.length === 1 ? starts[0] : starts.find((s) => s === ask.firstParagraph?.start)) ?? null;
-    });
+    }, (text) => withAnswer(text, source));
   } catch (e) {
     return { kind: 'refused', reason: refusalLine(e) };
   }
-  await linkAnswer(app, ref, source);
   return { kind: 'ok', ref };
 }

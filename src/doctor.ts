@@ -14,6 +14,7 @@ import { CUSTOM_BANK, bankNotes, isCustomBank, loadBank, parseBankLine } from '.
 import { bankKey, bankWeight } from './bank-mix';
 import type { BankWeights } from './bank-mix';
 import { ANSWERS, answeredInVault } from './links';
+import { listOf, readProperties, withProperty } from './properties';
 import { formatRef, linksNamed, newBlockId, parseRef, resolveRef, virtualId, wikilink } from './refs';
 import type { Ref } from './refs';
 
@@ -168,9 +169,10 @@ async function retargetCustom(app: App, bankFolder: string, report: Report): Pro
         report.needs.push({ path: file.path, line: 0, text: asked ?? formatRef(ref), why });
         continue;
       }
-      await app.fileManager.processFrontMatter(file, (fm: Record<string, unknown>) => {
-        const list = Array.isArray(fm[ANSWERS]) ? (fm[ANSWERS] as unknown[]) : [fm[ANSWERS]];
-        fm[ANSWERS] = list.map((v) => (typeof v === 'string' && parseRef(v)?.blockId === ref.blockId ? wikilink(to) : v));
+      await app.vault.process(file, (text) => {
+        const entries = listOf(readProperties(text)[ANSWERS]);
+        const fixed = entries.map((v) => (typeof v === 'string' && parseRef(v)?.blockId === ref.blockId ? wikilink(to) : v));
+        return entries.length ? withProperty(text, ANSWERS, fixed) : text;
       });
       report.retargeted++;
     }

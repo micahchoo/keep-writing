@@ -15,8 +15,10 @@
 // answered, which is what stops the draw handing it back.
 
 import type { App, TFile } from 'obsidian';
+import { writeNote } from './note-write';
 import { formatRef, keyOfRef, linksNamed, parseRef, resolveRef, wikilink } from './refs';
 import type { Ref } from './refs';
+import { appendToProperty, listOf, readProperties } from './properties';
 
 /** Written on the answer block's note. */
 export const ANSWERS = 'answers';
@@ -61,35 +63,25 @@ export function answeredBy(app: App): Map<string, string> {
   return by;
 }
 
-function asList(v: unknown): string[] {
-  if (v == null) return [];
-  if (Array.isArray(v)) return v.map(String);
-  if (typeof v === 'string') return [v];
-  if (typeof v === 'number' || typeof v === 'boolean') return [String(v)];
-  return [];
-}
-
-function sameRef(a: string, b: Ref): boolean {
-  const pa = parseRef(a);
-  return !!pa && formatRef(pa) === formatRef(b);
-}
-
-async function addToProperty(app: App, file: TFile, key: string, ref: Ref): Promise<void> {
-  await app.fileManager.processFrontMatter(file, (fm: Record<string, unknown>) => {
-    const list = asList(fm[key]);
-    if (list.some((v) => sameRef(v, ref))) return;
-    list.push(wikilink(ref));
-    fm[key] = list;
+/** Pure: whether the note's own text says it answers this source. Refuses when its properties cannot be read. */
+export function saysItAnswers(text: string, source: Ref): boolean {
+  return listOf(readProperties(text)[ANSWERS]).some((v) => {
+    const ref = parseRef(String(v));
+    return !!ref && formatRef(ref) === formatRef(source);
   });
 }
 
 /**
- * Link an answer to what provoked it: `answers` on the answer's note. Adding a
- * link that is already there changes nothing, which is what lets an answer be
- * marked twice. The source's note is not written.
+ * Pure: the note with `answers` naming this source. A link that is already
+ * there changes nothing, which is what lets an answer be marked twice.
  */
+export function withAnswer(text: string, source: Ref): string {
+  return saysItAnswers(text, source) ? text : appendToProperty(text, ANSWERS, wikilink(source));
+}
+
+/** Link an answer to what provoked it: `answers` on the answer's note. The source's note is not written. */
 export async function linkAnswer(app: App, answer: Ref, source: Ref): Promise<void> {
   const from = resolveRef(app, answer);
   if (!from) throw new Error(`Answer note not found: ${answer.path}`);
-  await addToProperty(app, from.file, ANSWERS, source);
+  await writeNote(app, from.file, (text) => withAnswer(text, source));
 }

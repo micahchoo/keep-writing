@@ -3,6 +3,8 @@
 // never touch it.
 import { plugin } from 'bun';
 import { mock } from 'bun:test';
+// The library Obsidian parses properties with, so what is broken there is broken here.
+import { parse } from 'yaml';
 
 // The browser timer used to yield large draws; Bun supplies the same timer API.
 Object.defineProperty(globalThis, 'window', { value: globalThis, configurable: true });
@@ -37,6 +39,7 @@ mock.module('obsidian', () => ({
   },
   Setting: class {},
   DropdownComponent: class {},
+  TextAreaComponent: class {},
   ExtraButtonComponent: class {},
   MarkdownView: class {},
   // Desktop unless a test says otherwise; main.ts reads this to go flat.
@@ -52,6 +55,16 @@ mock.module('obsidian', () => ({
   // String.prototype.normalize.
   normalizePath: (path: string) =>
     path.replace(/([\\/])+/g, '/').replace(/(^\/+|\/+$)/g, '').replace(/\u00A0/g, ' ').normalize(),
+  // Copied from Obsidian 1.13.3's app.js: what it takes for properties decides what we may write into.
+  getFrontMatterInfo: (text: string) => {
+    const open = /^---\r?\n/.exec(text);
+    const close = open && /\n(---[ \t]*)(\r?\n|$)/.exec(text);
+    if (!open || !close) return { exists: false, contentStart: 0, from: 0, to: 0, frontmatter: '' };
+    const from = open[0].length;
+    const to = close.index + 1;
+    return { exists: true, frontmatter: text.slice(from, to), from, to, contentStart: close.index + close[0].length };
+  },
+  parseYaml: (text: string): unknown => parse(text),
   MarkdownRenderer: { render: async () => {} },
   requestUrl: async () => ({ status: 0, text: '' }),
 }));

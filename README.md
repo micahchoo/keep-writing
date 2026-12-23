@@ -17,7 +17,7 @@ A blank page stops you; a question doesn't. keep-writing puts one into your dail
 - **Lets you rewrite how it asks.** The AI's instructions are in settings: who is asking, and where it looks for each kind of question. The reply format stays fixed, so no edit can stop the questions, and every box has a way back to its default.
 - **Lets you stop.** **Finish for now** keeps your answer and links it to its question. No model is called and no question comes after it.
 - **Follows up, when you ask.** Mark an answer done and the model reads it, then offers the next question. Run it again next week and it writes fresh ones.
-- **Opens where you stopped.** Leave a note about where to pick up, and tomorrow's first question comes from what you wrote, with your own words under it.
+- **Opens where you stopped.** Leave a place to return to, with one press or in your own words, in any note. The next time you open today's note it offers that place: go there, later, or drop it. Works without AI.
 - **Links every answer** to the question that caused it, which is what stops a question coming back once you have answered it.
 - **Grows pieces out of days.** A question and its follow-ups can leave the daily note and become a piece of its own, with every link following the words.
 - **Never writes your prose.** It adds frontmatter, a block id on your answer, and the question itself, with the words it asks about quoted under it. The only other writes are ones you start: a question you typed, added to `Bank/Custom.md`, and ids the bank check adds to bank lines. No sentence of yours is ever edited or reworded.
@@ -57,6 +57,8 @@ On the editor's right-click menu under **keep-writing**, and in the command pale
 | **Draw a question** | Three to choose from, and **Ask my own…** to search the banks or write a new question. A bank question is written straight in; a paragraph of yours goes to the model first. |
 | **Finish for now** | Keeps the answer the cursor is in, links it to its question, and stops. Never calls the model. |
 | **Mark this answer done, and follow up** | Keeps the answer the same way, then offers what follows from it. Run it again for fresh follow-ups. |
+| **Leave a place to return to** | Keeps where you are, in any note. **Leave a place, in your own words** lets you say what to come back to. |
+| **Return to the place you left** | Shows the place that waits, whenever you want it. |
 | **Ask about the selection** | Highlight text in **any** note and be asked about it. The question lands in today's note. |
 | **Choose question banks to install** | Choose which banks to add. Existing notes keep your edits. |
 | **Check and repair the question banks** | Gives an id to bank lines that have none, so they can be asked, and lists what it cannot fix by itself. |
@@ -64,11 +66,11 @@ On the editor's right-click menu under **keep-writing**, and in the command pale
 
 ![Graduating a daily note's thread: "Graduate threads to pieces" from the right-click menu; a form with three lines on what the thread is about, a title typed in, and suggested headings filled in; then the new piece, with its title, date, headings and the answers as they were written.](https://raw.githubusercontent.com/micahchoo/keep-writing/main/docs/img/graduate.gif)
 
-![Obsidian's right-click menu with a keep-writing submenu open, holding Draw a question, Finish for now, Mark this answer done, and follow up, and Graduate threads to pieces.](https://raw.githubusercontent.com/micahchoo/keep-writing/main/docs/img/menu.png)
+![Obsidian's right-click menu with a keep-writing submenu open, holding Draw a question, Finish for now, Mark this answer done, and follow up, Graduate threads to pieces, Leave a place to return to, and Leave a place, in your own words.](https://raw.githubusercontent.com/micahchoo/keep-writing/main/docs/img/menu.png)
 
 ## On a phone
 
-Where the editor menu opens on a phone, its keep-writing actions are listed flat, because a submenu wants a hover. The quickest way in is the toolbar: in Settings → Toolbar, add **keep-writing: Draw a question** and **keep-writing: Finish for now**. Finish has a check mark. **Mark this answer done, and follow up** has a speech bubble with an arrow.
+Where the editor menu opens on a phone, its keep-writing actions are listed flat, because a submenu wants a hover. The quickest way in is the toolbar: in Settings → Toolbar, add **keep-writing: Draw a question**, **keep-writing: Finish for now** and **keep-writing: Leave a place to return to**. Finish has a check mark and Leave a place has a bookmark. **Mark this answer done, and follow up** has a speech bubble with an arrow.
 
 ## Settings
 
@@ -89,7 +91,7 @@ Findable from Obsidian's own settings search: type "bank folder" or "server addr
 | **Response length limit** | Maximum AI response size in tokens. Raise it if responses are cut short. Default `2048`. |
 | **API key** | Only if your server needs one. Saved in Obsidian secret storage on this device; existing plaintext settings migrate automatically. |
 
-![Open Installed banks to adjust a frequency, then return to the compact main settings page.](docs/img/banks.gif)
+![Open Installed banks to adjust a frequency, then return to the compact main settings page.](https://raw.githubusercontent.com/micahchoo/keep-writing/main/docs/img/banks.gif)
 
 To import a finished bank or get instructions for your agent, see [Choose, import, or create a bank](docs/guide.md#choose-import-or-create-a-bank).
 

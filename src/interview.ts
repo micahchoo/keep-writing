@@ -22,21 +22,23 @@
 import type { App, TFile } from 'obsidian';
 import { normalizePath } from 'obsidian';
 import { answerText, askAt, asksIn, asksOf, findAnswer, insertAsk, headingReason, insertFirstAsk, keptId, markAnswered, parseAsks, pickAnswer, questionsAbout } from './asks';
-import type { Ask, AskOptions, Marked, PickedAnswer } from './asks';
+import type { Ask, AskOptions, FindLine, Marked, PickedAnswer } from './asks';
 import { CUSTOM_BANK, bankJar, bankNotes, drawMany, isBankNote, loadBank, parseBankLine, parseDue, pickBankQuestion, questionAt } from './bank';
 import type { BankQuestion, Drawn, JarCounts } from './bank';
 import { ensureCustomBank } from './bank-authoring';
-import { answeredBy, answeredInVault } from './links';
+import { answeredBy, saysItAnswers } from './links';
 import { NOTE_CHANGED, addressSource } from './blocks';
-import { readBookmark, runClosing } from './closing';
+import { runClosing } from './closing';
+import { staysWritten } from './note-write';
 import { CRAFT_LENS, FOLLOW_UP_LENS, INVITATION_LENS, STANCE, lensText } from './lens';
 import { graduate } from './graduation';
 import type { PieceChoice } from './graduation';
 import type { Composed, Model, RevisitCandidate, SectionText } from './model';
-import { paragraphAt } from './paragraphs';
 import type { Paragraph } from './paragraphs';
+import { closePlace, excerptOf, isRested, leavePlace, waitingPlace } from './place';
+import type { Found } from './place';
 import { Refused, refusalLine } from './refusal';
-import { formatRef, keyOfRef, parseRef, refOf, virtualId } from './refs';
+import { keyOfRef, parseRef, refOf, virtualId } from './refs';
 import type { Ref } from './refs';
 import { selectionParagraph } from './selection';
 import type { KeepWritingSettings } from './settings';
@@ -58,10 +60,11 @@ export interface InterviewHost {
  */
 export interface InterviewSurface {
   /**
-   * Put the cursor at this line of this note. False when the owner is not
-   * looking at that note, so the caller can say where the Ask landed instead.
+   * Put the cursor where `find` says, in the text the editor holds once it has
+   * caught up with the note. False when the owner is not looking at that note,
+   * so the caller can say where the Ask landed instead.
    */
-  placeCursor(file: TFile, line: number): boolean;
+  placeCursor(file: TFile, find: FindLine): boolean | Promise<boolean>;
   /** Say one line to the owner. */
   notice(message: string): void;
   /**
@@ -78,6 +81,12 @@ export interface Drawing {
   jars: JarCounts;
   /** The Target's name when the day is spent on one thing; null while roaming. */
   target: string | null;
+  /**
+   * The place that waits. When its paragraph can be asked about it is also the
+   * first of `drawn`; when not (it is gone, or it is an open question), this is
+   * all there is of it.
+   */
+  place: Found | null;
 }
 
 /**
@@ -176,11 +185,14 @@ const KEEP_WITHIN_MS = 1500;
  */
 function isLinked(content: string, picked: PickedAnswer, ref: Ref, source: Ref): boolean {
   const ask = findAnswer(parseAsks(content, () => true), picked);
-  const properties = /^---\r?\n[\s\S]*?\n---/.exec(content)?.[0] ?? '';
-  // YAML may fold a long link over lines, and escapes some characters.
-  const bare = (text: string): string => text.replace(/[\s\\]/g, '');
-  return !!ask && keptId(ask) === ref.blockId && bare(properties).includes(bare(formatRef(source)));
+  if (!ask || keptId(ask) !== ref.blockId) return false;
+  return saysItAnswers(content, source);
 }
+
+/** A message is read at a glance: this much of a place's words is enough to know it by. */
+const SAID = 60;
+
+const EARLIER = ' What you wrote for earlier places is still in the properties of this note.';
 
 const NO_PIECE_FOLDER = 'Add a folder for your writing in settings first. A Piece goes into one of them.';
 const NO_THREAD = 'Nothing here is answered yet, so there is no thread to graduate.';
@@ -243,37 +255,66 @@ export class Interview {
     const ctx = await this.context(sitting);
     // The pick-up takes the first of the `count` rows, never an extra one:
     // the owner is choosing, not shopping.
-    const pickUp = await this.pickUp(sitting, ctx.skipped);
+    const place = await this.offeredPlace(sitting);
+    const at = place?.paragraph ?? null;
+    const pickUp = at && !ctx.skipped.has(at.key) ? at : null;
     if (pickUp) ctx.skipped.add(pickUp.key);
     const { drawn, jars } = await drawMany(ctx, target, count - (pickUp ? 1 : 0));
     return {
       drawn: pickUp ? [{ source: pickUp, pickUp: true }, ...drawn] : drawn,
       jars,
       target: target?.basename ?? null,
+      place: at && !pickUp ? null : place,
     };
   }
 
+  // -------------------------------------------------------------------------
+  // The Place (CONTEXT.md — Place)
+
   /**
-   * Where the owner said to pick up, as a paragraph, or null when there is no
-   * such place today. This is the whole of what reads `next`.
-   *
-   * It retires itself three ways, and none of them needs a flag written
-   * anywhere:
-   *
-   * - **Followed.** Accepting a question from it and answering that question
-   *   links an `answers` to the block, so it is answered.
-   * - **Replaced.** Answering tonight's Bookmark overwrites `next`.
-   * - **Written today.** A Bookmark answered THIS Sitting points into this
-   *   Sitting, and the edge it names is not behind the owner yet. The jar
-   *   holds today's own blocks out for the same reason.
+   * Leave a place to return to, at the line the owner is on, in their words or
+   * with none. The note is saved first, so what was typed a moment ago is what
+   * is returned to. The line of the result is said by the caller: a form that
+   * holds the owner's words must not close on a refusal.
    */
-  private async pickUp(sitting: TFile, placed: Set<string>): Promise<Paragraph | null> {
-    const ref = readBookmark(this.app, sitting);
-    if (!ref) return null;
-    const paragraph = await paragraphAt(this.app, ref, this.host.settings.sittingsFolder);
-    if (!paragraph || paragraph.file.path === sitting.path) return null;
-    if (answeredInVault(this.app).has(paragraph.key) || placed.has(paragraph.key)) return null;
-    return paragraph;
+  async leave(picked: Picked, words: string | null): Promise<{ left: boolean; said: string }> {
+    try {
+      await this.surface.settle(picked.file);
+      const place = await leavePlace(this.app, picked.file, picked.document, picked.line, words);
+      return { left: true, said: `Place left: “${excerptOf(place.words ?? place.excerpt, SAID)}” Your next sitting can start there.${place.earlier.length ? EARLIER : ''}` };
+    } catch (e) {
+      return { left: false, said: `No place was left. ${refusalLine(e)}` };
+    }
+  }
+
+  /** The place that waits, whenever it was left, for an owner who asks for it. */
+  waiting(sitting: TFile | null): Promise<Found | null> {
+    return waitingPlace(this.app, sitting, this.host.settings.sittingsFolder);
+  }
+
+  /** The place to offer without being asked: one left in an earlier sitting, this day or another. */
+  async offeredPlace(sitting: TFile): Promise<Found | null> {
+    const found = await this.waiting(sitting);
+    return found && isRested(found.place, new Date()) ? found : null;
+  }
+
+  /** The owner went back to the place: it is not offered again. */
+  async take(found: Found): Promise<void> {
+    try {
+      await closePlace(this.app, found.place, 'taken');
+    } catch (e) {
+      this.surface.notice(`This place will be offered again. ${refusalLine(e)}`);
+    }
+  }
+
+  /** The owner does not want the place any more. */
+  async drop(found: Found): Promise<void> {
+    try {
+      await closePlace(this.app, found.place, 'dropped');
+      this.surface.notice(found.place.old || !found.place.words ? 'Place dropped.' : `Place dropped. Your words are still in the properties of ${found.place.holder.basename}.`);
+    } catch (e) {
+      this.surface.notice(`The place was not dropped. ${refusalLine(e)}`);
+    }
   }
 
   /**
@@ -375,14 +416,13 @@ export class Interview {
     const held = (await loadBank(this.app, file, bankFolder)).some((q) => q.ref.blockId === ref.blockId);
     if (!held) await this.app.vault.process(file, (data) => `${data}${data === '' || data.endsWith('\n') ? '' : '\n'}- ${line}\n`);
     const due = parts.due ? parseDue(parts.due, new Date()) : null;
-    this.landed(sitting, await insertAsk(this.app, sitting, parts.text, ref, due ? { due } : {}));
+    await this.ask(sitting, parts.text, ref, due ? { due } : {});
   }
 
   /** Write a drawn Bank question as an Ask, and put the cursor under it. */
   async accept(sitting: TFile, drawn: Drawn): Promise<void> {
     if (drawn.source.kind !== 'question') return;
-    const line = await insertAsk(this.app, sitting, drawn.source.text, drawn.source.ref, drawn.due ? { due: drawn.due } : {});
-    this.landed(sitting, line);
+    await this.ask(sitting, drawn.source.text, drawn.source.ref, drawn.due ? { due: drawn.due } : {});
   }
 
   // -------------------------------------------------------------------------
@@ -464,12 +504,14 @@ export class Interview {
    * `pointed` paragraph was embedded and a `picked` one was not shown at all,
    * to keep old prose from pulling the owner back; in use it left them unable
    * to see what they were asked about. The SOURCE is linked either way — that
-   * is what stops it coming back.
+   * is what stops it coming back. `from` is the place this paragraph was offered
+   * as, when it was one: asked about, it has been returned to.
    */
   async acceptFrom(
     sitting: TFile,
     source: Paragraph,
     candidate: RevisitCandidate,
+    from: Found | null = null,
   ): Promise<void> {
     let address: { ref: Ref; text: string };
     try {
@@ -482,7 +524,8 @@ export class Interview {
     const opts: AskOptions = { paste: text };
     const due = candidate.dueDays !== undefined ? parseDue(`+${candidate.dueDays}d`, new Date()) : null;
     if (due) opts.due = due;
-    this.landed(sitting, await insertAsk(this.app, sitting, candidate.question, ref, opts));
+    await this.ask(sitting, candidate.question, ref, opts);
+    if (from) await this.take(from);
   }
 
   // -------------------------------------------------------------------------
@@ -527,6 +570,8 @@ export class Interview {
       return null;
     }
     const until = Date.now() + KEEP_WITHIN_MS;
+    /** Marked by this press, though the note did not show it at once. */
+    let wrote = false;
     for (let attempt = 1; attempt === 1 || (attempt <= KEEP_ATTEMPTS && Date.now() < until); attempt++) {
       if (attempt > 1) await new Promise((resolve) => { window.setTimeout(resolve, KEEP_PAUSE_MS); });
       await this.surface.settle(file);
@@ -546,16 +591,27 @@ export class Interview {
         return null;
       }
       const source = parseRef(ask.sourceRef);
-      if (!id && source && !isLinked(await this.app.vault.read(file), pressed, marked.ref, source)) continue;
-      // A Closing move answers somewhere else too (the Bookmark writes `next`);
+      wrote ||= !id;
+      if (!id && source && !(await staysWritten(this.app, file, (text) => isLinked(text, pressed, marked.ref, source)))) continue;
+      // A Closing move does something more (the Bookmark leaves a place);
       // an ordinary question does not. The source decides, never the file it
-      // sits in. It runs before the owner is told the answer is kept.
-      if (source) await runClosing(this.app, file, source, marked.ref, bankFolder);
-      if (!id) this.surface.notice('Answer kept, and linked to its question.');
-      return { ref: marked.ref, ask, already: id !== null };
+      // sits in. It runs before the owner is told the answer is kept, and once:
+      // finishing an old answer again must not put its place before a newer one.
+      if (wrote) this.surface.notice(`Answer kept, and linked to its question.${source ? await this.closing(file, source, marked.ref, bankFolder) : ''}`);
+      return { ref: marked.ref, ask, already: !wrote };
     }
     this.surface.notice(NOTE_CHANGED);
     return null;
+  }
+
+  /** Run the Closing move an answer calls for, and say what came of it. An ordinary answer adds nothing. */
+  private async closing(file: TFile, source: Ref, answer: Ref, bankFolder: string): Promise<string> {
+    try {
+      const { place } = await runClosing(this.app, file, source, answer, bankFolder);
+      return place ? ` Your next sitting can start there.${place.earlier.length ? EARLIER : ''}` : '';
+    } catch (e) {
+      return ` No place was left to return to. ${refusalLine(e)}`;
+    }
   }
 
   /**
@@ -627,7 +683,7 @@ export class Interview {
 
   /** Write one of the offered Follow-ups as an Ask, cited to the answer it came from. */
   async acceptFollowUp(sitting: TFile, question: string, sourceRef: Ref): Promise<void> {
-    this.landed(sitting, await insertAsk(this.app, sitting, question, sourceRef));
+    await this.ask(sitting, question, sourceRef);
   }
 
   // -------------------------------------------------------------------------
@@ -670,12 +726,14 @@ export class Interview {
   }
 
   /**
-   * An Ask was written: put the cursor under it, or say where it went when the
+   * Write an Ask, then put the cursor under it, or say where it went when the
    * owner is reading something else. The Ask always lands in a Sitting; the
    * owner does not always have that Sitting open.
    */
-  private landed(sitting: TFile, line: number): void {
-    if (!this.surface.placeCursor(sitting, line)) this.surface.notice(`Asked in ${sitting.basename}.`);
+  private async ask(sitting: TFile, question: string, source: Ref, opts: AskOptions = {}): Promise<void> {
+    await this.surface.settle(sitting);
+    const find = await insertAsk(this.app, sitting, question, source, opts);
+    if (!(await this.surface.placeCursor(sitting, find))) this.surface.notice(`Asked in ${sitting.basename}.`);
   }
 }
 

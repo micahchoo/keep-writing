@@ -99,3 +99,58 @@
   font-size: var(--font-smallest);
   line-height: 1.5;
 }
+
+/* The place to return to: the same offer in a notice and in a dialog. */
+
+.kw-place-title {
+  font-weight: var(--font-medium);
+  margin-bottom: var(--size-4-1);
+}
+
+.kw-place-says {
+  font-size: var(--font-ui-medium);
+  line-height: var(--line-height-tight);
+  max-height: 40vh;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.kw-place .kw-note,
+.kw-leave .kw-note {
+  color: var(--text-muted);
+  font-size: var(--font-smaller);
+  margin-top: var(--size-4-1);
+}
+
+/* A notice has its own ground, dark in both themes on some, so its quiet lines follow its text. */
+.notice .kw-place .kw-note {
+  color: inherit;
+  opacity: 0.75;
+}
+
+.kw-place-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--size-4-2);
+  margin-top: var(--size-4-3);
+}
+
+.is-mobile .kw-place-actions button {
+  min-height: 44px;
+}
+
+.kw-leave textarea {
+  width: 100%;
+  margin-top: var(--size-4-3);
+  resize: vertical;
+}
+
+.kw-leave-refused {
+  color: var(--text-error);
+  margin-top: var(--size-4-2);
+}
+
+.kw-leave-refused:empty {
+  display: none;
+}
