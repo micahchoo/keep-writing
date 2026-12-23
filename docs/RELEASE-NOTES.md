@@ -1,3 +1,7 @@
+# 0.9.1
+
+- Fixed: the source did not install with npm 11, so Obsidian's automated plugin review could not build it. The plugin works as 0.9.0 does.
+
 # 0.9.0
 
 - **Finish for now** marks an answer done and stops there. The model is not called and no question comes after it. It is in the command palette, in the right-click menu of a daily note, and can go in the phone toolbar.
