@@ -13,6 +13,8 @@ import { MarkdownView, Notice, Platform, Plugin, TFile } from 'obsidian';
 import type { App, Menu } from 'obsidian';
 import { CUSTOM_BANK } from './bank';
 import type { Drawn } from './bank';
+import { pickAnswer, sameAnswer } from './asks';
+import type { PickedAnswer } from './asks';
 import { Interview, REVISIT_FALLBACK, emptyDrawLine, jarsLine } from './interview';
 import type { Answered, Reach } from './interview';
 import { createModel, fetcher } from './model';
@@ -41,7 +43,10 @@ import type { Probe } from './endpoint';
 // What the plugin does, as the command palette names it.
 const DRAW = 'Draw a question';
 const ASK_SELECTION = 'Ask about the selection';
+const FINISH = 'Finish for now';
 const MARK = 'Mark this answer done, and follow up';
+/** What MARK is called in the menu of an answer that is done already. */
+const FOLLOW_UP = 'Ask a follow-up';
 const INSTALL = 'Choose question banks to install';
 const SET_UP = 'Set up keep-writing';
 const UPDATE = 'Add new questions to installed banks';
@@ -101,12 +106,39 @@ export function addMenuActions(menu: Menu, actions: MenuAction[], mobile: boolea
   }
 }
 
+/**
+ * Pure: what can be done with the answer at the cursor. Finish comes first and
+ * is always there. The Follow-up is left out when AI questions are off, where
+ * the two would do the same thing; its command stays, because a hotkey may
+ * hold it.
+ */
+export function answerActions(kept: boolean, modelOn: boolean, finish: () => void, followUp: () => void): MenuAction[] {
+  const actions: MenuAction[] = [{ title: FINISH, icon: 'check', run: finish }];
+  if (modelOn) actions.push({ title: kept ? FOLLOW_UP : MARK, icon: 'message-circle-reply', run: followUp });
+  return actions;
+}
+
+/** A finish or a Follow-up under way, so that a second press is weighed against it. */
+interface AnswerAction {
+  /** Null when the cursor was in no answer: it is only refused. */
+  picked: PickedAnswer | null;
+  kind: 'finish' | 'followUp';
+  /** The answer is kept, and only the model is being waited for. */
+  composing: boolean;
+  stop: AbortController;
+}
+
 export default class KeepWritingPlugin extends Plugin {
   override settings: KeepWritingSettings = { ...DEFAULT_SETTINGS };
   model!: Model;
   interview!: Interview;
   /** Set on unload. A modal or a model reply can outlive the plugin; neither may act after it. */
   private unloaded = false;
+  private action: AnswerAction | null = null;
+  /** Settles when the answer now being kept is written. */
+  private keeping: Promise<void> | undefined;
+  /** The Interview's last message. The next replaces it, so two presses never leave two on the screen. */
+  private said: Notice | null = null;
 
   override async onload(): Promise<void> {
     await this.loadSettings();
@@ -114,9 +146,8 @@ export default class KeepWritingPlugin extends Plugin {
     this.model = this.buildModel();
     this.interview = new Interview(this, {
       placeCursor: (file, line) => placeCursor(this.app, file, line),
-      notice: (message) => {
-        new Notice(message);
-      },
+      notice: (message) => this.say(message),
+      settle: (file) => settle(this.app, file),
     });
 
     // A Sitting nobody has written in yet is a blank page, and the blank page
@@ -148,10 +179,20 @@ export default class KeepWritingPlugin extends Plugin {
 
     this.addRibbonIcon('message-circle-question', 'Draw a question', () => this.run(() => this.drawQuestion()));
 
-    this.addCommand({ id: 'draw-question' , name: DRAW, callback: () => this.run(() => this.drawQuestion()) });
+    this.addCommand({ id: 'draw-question', name: DRAW, icon: 'message-circle-question', callback: () => this.run(() => this.drawQuestion()) });
+    // The icons are what a phone's toolbar shows, and all it shows.
+    this.addCommand({
+      id: 'finish-answer',
+      name: FINISH,
+      icon: 'check',
+      editorCallback: (editor, view) => {
+        if (view instanceof MarkdownView) this.run(() => this.finishUnderCursor(view, editor.getCursor().line));
+      },
+    });
     this.addCommand({
       id: 'mark-answer-under-cursor',
       name: MARK,
+      icon: 'message-circle-reply',
       editorCallback: (editor, view) => {
         if (view instanceof MarkdownView) this.run(() => this.markUnderCursor(view, editor.getCursor().line));
       },
@@ -185,8 +226,19 @@ export default class KeepWritingPlugin extends Plugin {
         const at = editor.getCursor().line;
         const actions: MenuAction[] = [{ title: DRAW, icon: 'shuffle', run: () => this.run(() => this.drawQuestion()) }];
         if (selected.trim()) actions.push({ title: ASK_SELECTION, icon: 'message-circle-question', run: () => this.run(() => this.askAboutSelection(view, selected, from)) });
-        actions.push({ title: MARK, icon: 'check', run: () => this.run(() => this.markUnderCursor(view, at)) });
-        if (isSitting(view.file, this.settings.sittingsFolder)) actions.push({ title: GRADUATE, icon: 'sprout', run: () => this.run(() => this.graduateThreads()) });
+        const file = view.file;
+        if (isSitting(file, this.settings.sittingsFolder)) {
+          const kept = this.interview.keptAt({ file, line: at, document: editor.getValue() });
+          actions.push(
+            ...answerActions(
+              kept,
+              this.model.available,
+              () => this.run(() => this.finishUnderCursor(view, at)),
+              () => this.run(() => this.markUnderCursor(view, at)),
+            ),
+          );
+          actions.push({ title: GRADUATE, icon: 'sprout', run: () => this.run(() => this.graduateThreads()) });
+        }
         addMenuActions(menu, actions, Platform.isMobile);
       }),
     );
@@ -340,6 +392,65 @@ export default class KeepWritingPlugin extends Plugin {
   }
 
   /**
+   * Keep the answer the cursor is in, and stop. Finishing wins over a
+   * Follow-up: one still keeping this answer goes on to keep it and says so,
+   * and asks nothing; one already composing is dropped.
+   */
+  private async finishUnderCursor(view: MarkdownView, line: number): Promise<void> {
+    const file = view.file;
+    if (!file) return;
+    const document = view.editor.getValue();
+    const { action, before, same } = this.begin(pickAnswer(file.path, document, line), 'finish');
+    if (same && before) {
+      if (before.kind === 'finish') return;
+      before.stop.abort();
+      if (before.composing) {
+        this.action = null;
+        this.say('Follow-up stopped. Your answer is kept.');
+      }
+      return;
+    }
+    before?.stop.abort();
+    this.action = action;
+    try {
+      await this.inTurn(() => this.interview.finish({ file, line, document }));
+    } finally {
+      this.end(action);
+    }
+  }
+
+  /** What a press starts, what is under way, and whether both are about one answer. */
+  private begin(picked: PickedAnswer | null, kind: AnswerAction['kind']): { action: AnswerAction; before: AnswerAction | null; same: boolean } {
+    const before = this.action ?? null;
+    return {
+      action: { picked, kind, composing: false, stop: new AbortController() },
+      before,
+      same: !!before?.picked && !!picked && sameAnswer(before.picked, picked),
+    };
+  }
+
+  private end(action: AnswerAction): void {
+    if (this.action === action) this.action = null;
+  }
+
+  /**
+   * One answer is kept at a time: each keeping writes the note, and the next
+   * must read what it wrote. `done` ends the turn early, once the writing is
+   * over and only the model is being waited for.
+   */
+  private async inTurn<T>(job: (done: () => void) => Promise<T>): Promise<T> {
+    const before = this.keeping;
+    let done = (): void => {};
+    this.keeping = new Promise<void>((resolve) => { done = resolve; });
+    await before;
+    try {
+      return await job(done);
+    } finally {
+      done();
+    }
+  }
+
+  /**
    * Mark the answer the cursor is in, then offer whatever bonsai found in it.
    * The note and the line are read here, while the editor still holds focus.
    *
@@ -352,16 +463,36 @@ export default class KeepWritingPlugin extends Plugin {
   private async markUnderCursor(view: MarkdownView, line: number): Promise<void> {
     const file = view.file;
     if (!file) return;
-    const answered = await this.composing(() => this.interview.markAt({ file, line }));
-    if (!answered || this.unloaded) return;
-    this.offerFollowUps(file, answered, answered.questions, answered.error, []);
+    const document = view.editor.getValue();
+    const picked = pickAnswer(file.path, document, line);
+    const { action, before, same } = this.begin(picked, 'followUp');
+    // Asked for already, and not stopped since: the same press.
+    if (same && before?.kind === 'followUp' && !before.stop.signal.aborted) return;
+    before?.stop.abort();
+    this.action = action;
+    const { signal } = action.stop;
+    const answered = await this.composing(
+      () =>
+        this.inTurn((done) =>
+          this.interview.markAt({ file, line, document }, {
+            signal,
+            kept: () => {
+              action.composing = true;
+              done();
+            },
+          }),
+        ),
+      signal,
+    ).finally(() => this.end(action));
+    if (!answered || this.unloaded || signal.aborted) return;
+    this.offerFollowUps(file, answered, picked, answered.questions, answered.error, []);
   }
 
   /**
    * The chooser for Follow-ups. `offered` is every question shown for this
    * answer since it was marked, so "Different questions" never repeats one.
    */
-  private offerFollowUps(file: TFile, answered: Answered, questions: string[], error: string | null, offered: string[]): void {
+  private offerFollowUps(file: TFile, answered: Answered, picked: PickedAnswer | null, questions: string[], error: string | null, offered: string[]): void {
     if (questions.length === 0) {
       // Never nothing: a silent command reads as a broken one. And never the
       // WRONG nothing: "nothing to follow up with" is the model declining, and
@@ -369,7 +500,7 @@ export default class KeepWritingPlugin extends Plugin {
       // have fixed in ten seconds.
       new Notice(
         !this.model.available
-          ? this.model.reason
+          ? 'AI questions are off in settings, so there is no follow-up.'
           : error
             ? modelFailureLine(error)
             : offered.length
@@ -389,8 +520,13 @@ export default class KeepWritingPlugin extends Plugin {
         return;
       }
       this.run(async () => {
-        const more = await this.composing(() => this.interview.moreFollowUps(file, answered, shown));
-        if (!this.unloaded) this.offerFollowUps(file, answered, more.questions, more.error, shown);
+        const { action, before } = this.begin(picked, 'followUp');
+        before?.stop.abort();
+        action.composing = true;
+        this.action = action;
+        const { signal } = action.stop;
+        const more = await this.composing(() => this.interview.moreFollowUps(file, answered, shown, signal), signal).finally(() => this.end(action));
+        if (!this.unloaded && !signal.aborted) this.offerFollowUps(file, answered, picked, more.questions, more.error, shown);
       });
     });
   }
@@ -435,9 +571,10 @@ export default class KeepWritingPlugin extends Plugin {
    * call here takes seconds, and without this the command looks like it did
    * nothing.
    */
-  private async composing<T>(job: () => Promise<T>): Promise<T> {
+  private async composing<T>(job: () => Promise<T>, signal?: AbortSignal): Promise<T> {
     if (!this.model.available) return job();
     const notice = new Notice('Composing…', 0);
+    signal?.addEventListener('abort', () => notice.hide());
     try {
       return await job();
     } finally {
@@ -484,6 +621,11 @@ export default class KeepWritingPlugin extends Plugin {
     });
     if (!commands.executeCommandById('daily-notes')) return null;
     return opened;
+  }
+
+  private say(message: string): void {
+    this.said?.hide();
+    this.said = new Notice(message);
   }
 
   private run(job: () => Promise<unknown>): void {
@@ -577,4 +719,34 @@ function placeCursor(app: App, file: TFile, line: number): boolean {
   view.editor.scrollIntoView({ from: { line, ch: 0 }, to: { line, ch: 0 } }, true);
   view.editor.focus();
   return true;
+}
+
+/** Longest wait for Obsidian to read a saved note back. Past it, what is there is checked as it stands. */
+const SETTLE_MS = 2000;
+
+/**
+ * Save a note whose editor is ahead of the vault, and wait for the metadata
+ * cache to hold the saved text: an answer is found in both, and they must
+ * agree. Nothing to save is no wait at all.
+ */
+async function settle(app: App, file: TFile): Promise<void> {
+  const views = app.workspace.getLeavesOfType('markdown').map((leaf) => leaf.view);
+  // The note can be open in two panes, each with words the other has not seen. The owner is in the active one.
+  const active = app.workspace.getActiveViewOfType(MarkdownView);
+  const view = [active, ...views].find((v): v is MarkdownView => v instanceof MarkdownView && v.file?.path === file.path);
+  if (!view) return;
+  const plain = (text: string): string => text.replace(/\r\n/g, '\n');
+  if (plain(view.getViewData()) === plain(await app.vault.cachedRead(file))) return;
+  const { metadataCache } = app;
+  let done = (): void => {};
+  const indexed = new Promise<void>((resolve) => { done = resolve; });
+  const ref = metadataCache.on('changed', (f) => { if (f.path === file.path) done(); });
+  const timer = window.setTimeout(done, SETTLE_MS);
+  try {
+    await view.save();
+    await indexed;
+  } finally {
+    window.clearTimeout(timer);
+    metadataCache.offref(ref);
+  }
 }

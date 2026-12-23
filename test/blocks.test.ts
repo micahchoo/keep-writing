@@ -41,10 +41,10 @@ describe('ensureSourceBlockId', () => {
     expect(vault.writes).toHaveLength(0);
   });
 
-  test('a validator that says no stops the write', async () => {
+  test('an answer that is no longer there stops the write', async () => {
     const vault = fakeVault({ 'Domains/Cities.md': note });
     const file = vault.file('Domains/Cities.md');
-    await expect(ensureSourceBlockId(vault.app, { file, ref: refOf(file), text: walk }, () => false)).rejects.toThrow('changed or is ambiguous');
+    await expect(ensureSourceBlockId(vault.app, { file, ref: refOf(file), text: walk }, () => null)).rejects.toThrow('is not kept');
     expect(vault.writes).toHaveLength(0);
   });
 });

@@ -15,7 +15,8 @@ A blank page stops you; a question doesn't. keep-writing puts one into your dail
 - **Asks your own.** Under the three is **Ask my own…**: search every bank, answered questions included, or type a new question. A new one is kept in `Bank/Custom.md`, where any line you type, on any device, is a question.
 - **Turns your old writing into new questions.** Highlight a paragraph and you are asked about *that paragraph*. Let the draw find one and you get a question about your life *now* — most of what it can reach is years old, and a question about 2020 is a question for whoever you were then. Any paragraph in the folders you choose counts, as it is; nothing is added to it.
 - **Lets you rewrite how it asks.** The AI's instructions are in settings: who is asking, and where it looks for each kind of question. The reply format stays fixed, so no edit can stop the questions, and every box has a way back to its default.
-- **Follows up.** Mark an answer done and the model reads it, then offers the next question. Run it again next week and it writes fresh ones.
+- **Lets you stop.** **Finish for now** keeps your answer and links it to its question. No model is called and no question comes after it.
+- **Follows up, when you ask.** Mark an answer done and the model reads it, then offers the next question. Run it again next week and it writes fresh ones.
 - **Opens where you stopped.** Leave a note about where to pick up, and tomorrow's first question comes from what you wrote, with your own words under it.
 - **Links every answer** to the question that caused it, which is what stops a question coming back once you have answered it.
 - **Grows pieces out of days.** A question and its follow-ups can leave the daily note and become a piece of its own, with every link following the words.
@@ -40,9 +41,11 @@ On first run, **Set up keep-writing** finds your daily notes, lists the folders 
 
 ![The draw offering three sources: two bank questions with their kind and address underneath, and one paragraph the owner wrote a week earlier, marked as a revisit.](https://raw.githubusercontent.com/micahchoo/keep-writing/main/docs/img/draw.png)
 
-4. Write. Then, with the cursor still in your answer, run **Mark this answer done, and follow up**.
+4. Write. Then, with the cursor still in your answer, choose how to end:
+   - **Finish for now** keeps the answer and stops there.
+   - **Mark this answer done, and follow up** keeps it too, then the model reads what you wrote and offers the next question.
 
-Your answer gets an id and a link back to the question, and the model reads what you wrote to offer the next one.
+Either way your answer gets an id and a link back to the question. You can ask for a follow-up on a finished answer any day.
 
 ## Commands
 
@@ -52,7 +55,8 @@ On the editor's right-click menu under **keep-writing**, and in the command pale
 |---|---|
 | **Set up keep-writing** | Daily notes, writing folders, banks and AI server in one place. Runs on first load; run it again any time. |
 | **Draw a question** | Three to choose from, and **Ask my own…** to search the banks or write a new question. A bank question is written straight in; a paragraph of yours goes to the model first. |
-| **Mark this answer done, and follow up** | Links the answer the cursor is in, then offers what follows from it. Run it again for fresh follow-ups. |
+| **Finish for now** | Keeps the answer the cursor is in, links it to its question, and stops. Never calls the model. |
+| **Mark this answer done, and follow up** | Keeps the answer the same way, then offers what follows from it. Run it again for fresh follow-ups. |
 | **Ask about the selection** | Highlight text in **any** note and be asked about it. The question lands in today's note. |
 | **Choose question banks to install** | Choose which banks to add. Existing notes keep your edits. |
 | **Check and repair the question banks** | Gives an id to bank lines that have none, so they can be asked, and lists what it cannot fix by itself. |
@@ -60,11 +64,11 @@ On the editor's right-click menu under **keep-writing**, and in the command pale
 
 ![Graduating a daily note's thread: "Graduate threads to pieces" from the right-click menu; a form with three lines on what the thread is about, a title typed in, and suggested headings filled in; then the new piece, with its title, date, headings and the answers as they were written.](https://raw.githubusercontent.com/micahchoo/keep-writing/main/docs/img/graduate.gif)
 
-![Obsidian's right-click menu with a keep-writing submenu open, holding Draw a question, Mark this answer done, and Graduate threads to pieces.](https://raw.githubusercontent.com/micahchoo/keep-writing/main/docs/img/menu.png)
+![Obsidian's right-click menu with a keep-writing submenu open, holding Draw a question, Finish for now, Mark this answer done, and follow up, and Graduate threads to pieces.](https://raw.githubusercontent.com/micahchoo/keep-writing/main/docs/img/menu.png)
 
 ## On a phone
 
-Where the editor menu opens on a phone, its keep-writing actions are listed flat, because a submenu wants a hover. The quickest way in is the toolbar: in Settings → Toolbar, add **keep-writing: Draw a question** and **keep-writing: Mark this answer done, and follow up**.
+Where the editor menu opens on a phone, its keep-writing actions are listed flat, because a submenu wants a hover. The quickest way in is the toolbar: in Settings → Toolbar, add **keep-writing: Draw a question** and **keep-writing: Finish for now**. Finish has a check mark. **Mark this answer done, and follow up** has a speech bubble with an arrow.
 
 ## Settings
 

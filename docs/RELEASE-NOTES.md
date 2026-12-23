@@ -1,3 +1,17 @@
+# 0.9.0
+
+- **Finish for now** marks an answer done and stops there. The model is not called and no question comes after it. It is in the command palette, in the right-click menu of a daily note, and can go in the phone toolbar.
+- Change your mind on any later day: right-click the finished answer and choose **Ask a follow-up**. **Mark this answer done, and follow up** works as before and keeps the hotkey you gave it. Finishing while a follow-up is being composed stops it, and no call to the model leaves after that.
+- An answer can be marked done as soon as you stop typing. Until now, doing it in the first two seconds, before Obsidian saved, could fail with "No answer under this Ask yet."
+- Answers that were refused are now kept: a short answer whose words are also elsewhere in the note, and a line followed directly by a list, a rule, a formula or HTML. The cursor can also be on the question.
+- When an answer cannot be linked, the message gives the reason and what to change: it opens with a quote, a table, code or a heading, or a line of dashes turns it into a heading.
+- If another device writes the note while you finish, the mark still goes to your answer. If your answer cannot be found with certainty, nothing is called kept.
+- When one question is asked twice in a note, a follow-up reads the answer you asked about.
+- In the phone toolbar, **Draw a question**, **Finish for now** and **Mark this answer done, and follow up** each have their own icon.
+- With AI questions off, the right-click menu shows only **Finish for now**. The answer actions show only in daily notes.
+
+Requires Obsidian 1.13.0 or later.
+
 # 0.8.0
 
 - **Ask my own…** is the last row of every draw, even an empty one. Search every question in every bank, answered ones included and marked with the note that answered them, and pick one. Or type a new question: it is added, as you typed it, to `Bank/Custom.md` and asked at once.

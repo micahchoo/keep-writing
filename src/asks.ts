@@ -15,7 +15,7 @@
 // reason is data now; the Interview's Surface says it.
 
 import type { App, TFile } from 'obsidian';
-import { ensureSourceBlockId } from './blocks';
+import { STARTS_A_BLOCK, ensureSourceBlockId } from './blocks';
 import { answeredKeys, linkAnswer } from './links';
 import { refusalLine } from './refusal';
 import { formatRef, keyOfRef, parseRef, refOf, stripBlockDecoration } from './refs';
@@ -164,13 +164,110 @@ export function questionsAbout(
  * Do not "fix" it into the vault-wide reading.
  */
 export async function asksOf(app: App, file: TFile): Promise<Ask[]> {
-  const content = await app.vault.cachedRead(file);
+  return asksIn(app, file, await app.vault.cachedRead(file));
+}
+
+/** `asksOf` for text already in hand: a menu opens before a read could finish. */
+export function asksIn(app: App, file: TFile, content: string): Ask[] {
   const answered = new Set(answeredKeys(app, file));
   return parseAsks(content, (src) => {
     const ref = parseRef(src);
     const key = ref && keyOfRef(app, ref, file.path);
     return !!key && answered.has(key);
   });
+}
+
+/** Pure: the Ask a line belongs to, its question or its answer. */
+export function askAt(asks: Ask[], line: number): Ask | null {
+  return asks.find((a) => a.callout.start <= line && line < a.answer.end) ?? null;
+}
+
+/**
+ * An answer as the owner pointed at it: which Ask, and what it said. Never a
+ * line. A sync or another device can write the note between the press and the
+ * mark, and a line number then names someone else's answer: 3 of 24 marks went
+ * to the answer above when that was tried (2026-12-22).
+ */
+export interface PickedAnswer {
+  path: string;
+  question: string;
+  sourceRef: string;
+  /** The first paragraph, without block ids. */
+  text: string;
+  /** Asks in the note with this question and source; and of those, the ones with this text. */
+  twins: number;
+  alike: number;
+  /** Which of the `alike` this is, from 0. */
+  nth: number;
+}
+
+const plainText = (ask: Ask): string =>
+  (ask.firstParagraphText ?? '').split('\n').map((l) => l.replace(/\s+\^[A-Za-z0-9-]+\s*$/, '').trimEnd()).join('\n');
+
+const twinsOf = (asks: Ask[], a: Pick<Ask, 'question' | 'sourceRef'>): Ask[] =>
+  asks.filter((b) => b.question === a.question && b.sourceRef === a.sourceRef);
+
+/** Pure: the answer at a line of the text in the editor, or null when the line is under no Ask. */
+export function pickAnswer(path: string, document: string, line: number): PickedAnswer | null {
+  const asks = parseAsks(document);
+  const ask = askAt(asks, line);
+  if (!ask) return null;
+  const text = plainText(ask);
+  const twins = twinsOf(asks, ask);
+  const alike = twins.filter((b) => plainText(b) === text);
+  return { path, question: ask.question, sourceRef: ask.sourceRef, text, twins: twins.length, alike: alike.length, nth: alike.indexOf(ask) };
+}
+
+/**
+ * Pure: that answer in the note as it is now, or null when there is any doubt.
+ * An Ask that is the only one of its kind is that Ask, whatever was typed in
+ * it since. One question asked twice is told apart by the answer's words, and
+ * the same words twice by their order.
+ */
+export function findAnswer(asks: Ask[], picked: PickedAnswer): Ask | null {
+  const twins = twinsOf(asks, picked);
+  if (picked.twins === 1 && twins.length === 1) return twins[0] ?? null;
+  const alike = twins.filter((b) => plainText(b) === picked.text);
+  return alike.length === picked.alike ? alike[picked.nth] ?? null : null;
+}
+
+/** Pure: whether two presses were on one answer. */
+export function sameAnswer(a: PickedAnswer, b: PickedAnswer): boolean {
+  if (a.path !== b.path || a.question !== b.question || a.sourceRef !== b.sourceRef) return false;
+  return (a.twins === 1 && b.twins === 1) || (a.text === b.text && a.nth === b.nth);
+}
+
+/**
+ * Pure: what to tell the owner when a heading is why no answer is at this line,
+ * or null when it is not. A heading ends an answer, so words under one are in
+ * no answer though they look as if they were. Only a heading deeper than the
+ * section's own is taken for part of an answer.
+ */
+export function headingReason(document: string, line: number): string | null {
+  const lines = document.split('\n');
+  const level = (l: string | undefined): number => /^#{1,6}(?=\s)/.exec(l ?? '')?.[0].length ?? 0;
+  const above = parseAsks(document).filter((a) => a.callout.start <= line).at(-1);
+  if (!above) return null;
+  const section = level(lines.slice(0, above.callout.start).filter((l) => HEADING.test(l)).at(-1)) || 2;
+  const between = lines.slice(above.answer.end, Math.max(line, above.answer.end) + 1).map(level).filter(Boolean);
+  if (between.length === 0 || between.some((l) => l <= section)) return null;
+  if (!above.firstParagraph) return 'This answer starts with a heading, and a heading ends an answer. Put a line of words above it, then try again.';
+  return line < above.answer.end ? null : 'A heading ends the answer, and the cursor is below one. Put the cursor above the heading, then try again.';
+}
+
+/**
+ * Pure: the block id of an answer that is kept already, or null. `answered`
+ * alone is not enough: it is read by source, and one question can be asked
+ * twice in a note, so the answer must carry an id too, and carry it where
+ * marking puts one: at the end of its first block. An id further down, on the
+ * second item of a list, is the owner's own.
+ */
+export function keptId(ask: Ask): string | null {
+  if (!ask.answered || !ask.firstParagraphText) return null;
+  const [first = '', ...rest] = ask.firstParagraphText.split('\n');
+  const next = rest.findIndex((l) => STARTS_A_BLOCK.test(l));
+  const block = [first, ...(next < 0 ? rest : rest.slice(0, next))].join('\n');
+  return /\s\^([A-Za-z0-9-]+)\s*$/.exec(block)?.[1] ?? null;
 }
 
 export interface AskOptions {
@@ -304,7 +401,7 @@ export type Marked = { kind: 'ok'; ref: Ref } | { kind: 'refused'; reason: strin
  * happens once an answer is linked.
  */
 export async function markAnswered(app: App, file: TFile, ask: Ask): Promise<Marked> {
-  if (!ask.firstParagraph) return { kind: 'refused', reason: 'No answer under this Ask yet.' };
+  if (!ask.firstParagraph) return { kind: 'refused', reason: 'Nothing is written under this question yet. It stays open.' };
   const source = parseRef(ask.sourceRef);
   if (!source) return { kind: 'refused', reason: 'This Ask has no source link; it is malformed.' };
   let ref: Ref;
@@ -314,10 +411,13 @@ export async function markAnswered(app: App, file: TFile, ask: Ask): Promise<Mar
     ref = await ensureSourceBlockId(app, {
       file, ref: refOf(file), text: stripBlockDecoration(original),
       selectionSnapshot: { selected: original.trim(), block: original, anchorFirst: true },
-    }, (content, line) => parseAsks(content).some(current =>
-      current.question === ask.question && current.sourceRef === ask.sourceRef &&
-      !!current.firstParagraph && current.firstParagraph.start <= line && line <= current.firstParagraph.end,
-    ));
+    }, (content) => {
+      const starts = parseAsks(content)
+        .filter((a) => a.question === ask.question && a.sourceRef === ask.sourceRef && a.firstParagraphText === original)
+        .map((a) => a.firstParagraph?.start);
+      // Asked twice and answered in the same words: only the place tells them apart.
+      return (starts.length === 1 ? starts[0] : starts.find((s) => s === ask.firstParagraph?.start)) ?? null;
+    });
   } catch (e) {
     return { kind: 'refused', reason: refusalLine(e) };
   }

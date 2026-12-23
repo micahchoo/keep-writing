@@ -260,7 +260,7 @@ describe('marking an answer done', () => {
     const v = markVault();
     const before = v.text('Sittings/2026-09-15.md');
     const marked = await markAnswered(v.app, v.file('Sittings/2026-09-15.md'), asksIn(v)[2] as Ask);
-    expect(marked).toEqual({ kind: 'refused', reason: 'No answer under this Ask yet.' });
+    expect(marked).toEqual({ kind: 'refused', reason: 'Nothing is written under this question yet. It stays open.' });
     expect(v.text('Sittings/2026-09-15.md')).toBe(before);
     expect(v.writes).toHaveLength(0);
   });

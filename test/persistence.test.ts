@@ -55,7 +55,7 @@ test('marking an answer shows its follow-ups at once and stores nothing', async 
       },
     });
     const mark = (view: unknown, line: number) => (h.plugin as unknown as { markUnderCursor(v: unknown, l: number): Promise<void> }).markUnderCursor(view, line);
-    await mark({ file: sitting }, 3);
+    await mark({ file: sitting, editor: { getValue: () => '' } }, 3);
     // The last row asks again; null is its value.
     expect(shown?.getSuggestions('').map(row => row.value)).toEqual(['What changed?', 'What remained?', null]);
     shown!.onChooseSuggestion(shown!.getSuggestions('')[1]!);
@@ -93,7 +93,7 @@ test('asking for different follow-ups leaves out every question already shown', 
       shown!.onChooseSuggestion(rows[rows.length - 1]!);
       await new Promise(resolve => setTimeout(resolve, 0));
     };
-    await mark({ file: { path: 'Sittings/day.md' } }, 3);
+    await mark({ file: { path: 'Sittings/day.md' }, editor: { getValue: () => '' } }, 3);
     await askAgain();
     expect(shown?.getSuggestions('').map(row => row.value)).toEqual(['What stayed?', null]);
     await askAgain();

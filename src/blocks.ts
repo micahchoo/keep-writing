@@ -25,10 +25,24 @@ interface Located {
   present?: string;
 }
 
+/** For an answer: said when the note is not as it was when the owner pressed. */
+export const NOTE_CHANGED = 'The note changed at that moment, so the answer is not kept. Try again.';
+
 const changed = () => new NotAParagraph('The paragraph changed or is ambiguous. Select it again.');
 
-/** Find the block a source names — by its id, or by its unique words — and check it has not changed. */
-async function locate(app: App, source: Source): Promise<Located> {
+/** Where an answer's first paragraph starts in this text, or null when it is not there as it was. */
+export type FindAnswer = (content: string) => number | null;
+
+/** A line that ends the paragraph above it without a blank line between. */
+export const STARTS_A_BLOCK = /^\s*(?:[-*+]\s|\d+[.)]\s|>|#{1,6}\s|```|~~~|\*\*\*|___|\$\$|<[a-z!/?]|%%|\|)/i;
+
+/**
+ * Find the block a source names — by its id, or by its unique words — and check it has not changed.
+ * An ANSWER is found by `find`, from the Ask it is under, so its words may be anywhere else too: a
+ * short answer usually is ("Tea", under one question and inside another's answer).
+ */
+async function locate(app: App, source: Source, find?: FindAnswer): Promise<Located> {
+  const moved = () => (find ? new NotAParagraph(NOTE_CHANGED) : changed());
   const content = await app.vault.cachedRead(source.file);
   const cache = app.metadataCache.getFileCache(source.file);
   const lines = content.split('\n');
@@ -36,7 +50,15 @@ async function locate(app: App, source: Source): Promise<Located> {
   const needle = snapshot?.selected ?? source.text;
   // IDs disambiguate drawn blocks. Unanchored selections require unique text.
   let para: BlockSpan | null;
-  if (source.ref.blockId) {
+  if (find) {
+    const at = find(content);
+    para = at === null ? null : blockAt(cache, at);
+    if (at !== null && para && para.start < at && /^(callout|blockquote)$/.test(para.type)) throw new NotAParagraph(NO_GAP);
+    if (!para || para.start !== at) throw moved();
+    // An ATX heading ends an answer, so a heading here is words underlined by the next line.
+    if (para.type === 'heading') throw new NotAParagraph(UNDERLINED);
+    if (!ID_INLINE_TYPES.has(para.type)) throw new NotAParagraph(NO_PLACE_FOR_A_LINK);
+  } else if (source.ref.blockId) {
     const block = cache?.blocks?.[source.ref.blockId];
     para = block ? blockAt(cache, block.position.start.line) : null;
   } else {
@@ -47,11 +69,17 @@ async function locate(app: App, source: Source): Promise<Located> {
   if (!para || !ID_INLINE_TYPES.has(para.type)) throw changed();
   const raw = lines.slice(para.start, para.end + 1).join('\n');
   const matches = snapshot?.anchorFirst ? needle.startsWith(raw.trim()) : raw.includes(needle);
-  if (snapshot ? !matches : stripBlockDecoration(raw) !== source.text) throw changed();
+  if (snapshot ? !matches : stripBlockDecoration(raw) !== source.text) throw moved();
   if (snapshot?.block !== undefined && !snapshot.anchorFirst && stripBlockDecoration(raw) !== stripBlockDecoration(snapshot.block)) throw changed();
   // A stale range must not split a paragraph that has moved or grown.
-  if (para.type === 'paragraph' &&
-      ((para.start > 0 && lines[para.start - 1]?.trim()) || lines[para.end + 1]?.trim())) throw changed();
+  // For an answer, a list or a quote may follow with no blank line, when the
+  // cache and the text both say a new block starts there.
+  const below = para.end + 1;
+  if (para.type === 'paragraph' && find && lines[below]?.trim()) {
+    if (!cache?.sections?.some((s) => s.position.start.line === below)) throw moved();
+    if (!STARTS_A_BLOCK.test(lines[below] ?? '')) throw new NotAParagraph(NO_GAP_BELOW);
+  } else if (para.type === 'paragraph' && !find &&
+      ((para.start > 0 && lines[para.start - 1]?.trim()) || lines[below]?.trim())) throw changed();
   const present = /\s\^([A-Za-z0-9-]+)\s*$/.exec(raw)?.[1];
   if (source.ref.blockId && present !== source.ref.blockId) throw changed();
   return present ? { content, lines, cache, para, raw, present } : { content, lines, cache, para, raw };
@@ -87,17 +115,16 @@ export async function addressSource(app: App, source: Source): Promise<{ ref: Re
 export async function ensureSourceBlockId(
   app: App,
   source: Source,
-  validate?: (content: string, line: number) => boolean,
+  find?: FindAnswer,
 ): Promise<Ref> {
   const wanted = source.ref.blockId;
   if (wanted && isVirtual(app.metadataCache.getFileCache(source.file), wanted)) return (await addressSource(app, source)).ref;
-  const { content, lines, cache, para, present } = await locate(app, source);
+  const { content, lines, cache, para, present } = await locate(app, source, find);
   const id = present ?? newBlockId(cache);
   // An id already there and nothing to check inside the write: no write at all.
-  if (present && !validate) return refOf(source.file, id);
+  if (present && !find) return refOf(source.file, id);
   await app.vault.process(source.file, (data) => {
-    if (data !== content) throw changed();
-    if (validate && !validate(data, para.start)) throw changed();
+    if (data !== content) throw find ? new NotAParagraph(NOTE_CHANGED) : changed();
     if (present) return data;
     const last = lines[para.end];
     if (last === undefined || !last.trim()) throw changed();
@@ -107,6 +134,11 @@ export async function ensureSourceBlockId(
   });
   return refOf(source.file, id);
 }
+
+const NO_GAP = 'Leave a blank line between the question and your answer, then try again.';
+const NO_PLACE_FOR_A_LINK = 'This answer opens with a quote, a table, code or another block that cannot carry the link. Put a line of words first.';
+const NO_GAP_BELOW = 'Leave a blank line after the first paragraph of your answer, then try again.';
+const UNDERLINED = 'The line of dashes or equals signs turns your words into a heading. Leave a blank line above it, then try again.';
 
 /** Section types where an inline ` ^id` on the last line is valid markdown. */
 const ID_INLINE_TYPES = new Set(['paragraph', 'list', 'heading']);

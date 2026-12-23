@@ -21,13 +21,13 @@
 
 import type { App, TFile } from 'obsidian';
 import { normalizePath } from 'obsidian';
-import { answerText, asksOf, insertAsk, insertFirstAsk, markAnswered, parseAsks, questionsAbout } from './asks';
-import type { Ask, AskOptions } from './asks';
+import { answerText, askAt, asksIn, asksOf, findAnswer, insertAsk, headingReason, insertFirstAsk, keptId, markAnswered, parseAsks, pickAnswer, questionsAbout } from './asks';
+import type { Ask, AskOptions, Marked, PickedAnswer } from './asks';
 import { CUSTOM_BANK, bankJar, bankNotes, drawMany, isBankNote, loadBank, parseBankLine, parseDue, pickBankQuestion, questionAt } from './bank';
 import type { BankQuestion, Drawn, JarCounts } from './bank';
 import { ensureCustomBank } from './bank-authoring';
 import { answeredBy, answeredInVault } from './links';
-import { addressSource } from './blocks';
+import { NOTE_CHANGED, addressSource } from './blocks';
 import { readBookmark, runClosing } from './closing';
 import { CRAFT_LENS, FOLLOW_UP_LENS, INVITATION_LENS, STANCE, lensText } from './lens';
 import { graduate } from './graduation';
@@ -36,7 +36,7 @@ import type { Composed, Model, RevisitCandidate, SectionText } from './model';
 import { paragraphAt } from './paragraphs';
 import type { Paragraph } from './paragraphs';
 import { Refused, refusalLine } from './refusal';
-import { keyOfRef, parseRef, refOf, virtualId } from './refs';
+import { formatRef, keyOfRef, parseRef, refOf, virtualId } from './refs';
 import type { Ref } from './refs';
 import { selectionParagraph } from './selection';
 import type { KeepWritingSettings } from './settings';
@@ -52,7 +52,7 @@ export interface InterviewHost {
 }
 
 /**
- * The two things an Interview cannot do itself. The plugin is one adapter
+ * What an Interview cannot do itself. The plugin is one adapter
  * (main.ts); a test is the other, and records the calls. Two adapters, so the
  * seam is a real one.
  */
@@ -64,6 +64,12 @@ export interface InterviewSurface {
   placeCursor(file: TFile, line: number): boolean;
   /** Say one line to the owner. */
   notice(message: string): void;
+  /**
+   * Save what the owner has typed in this note, and wait until Obsidian has
+   * read it back. It saves about two seconds after the last keystroke, and an
+   * answer is often finished sooner than that.
+   */
+  settle(file: TFile): Promise<void>;
 }
 
 /** What a draw found, and what the jars held while it looked. */
@@ -116,6 +122,21 @@ export interface RevisitOffer {
   error: string | null;
 }
 
+/** Where the owner is: the note, the text in its editor, and the cursor's line in that text. Read at the press. */
+export interface Picked {
+  file: TFile;
+  line: number;
+  document: string;
+}
+
+/** The caller's hold on a Follow-up under way. */
+export interface Turn {
+  /** Aborted, no model call leaves and nothing is offered. The answer is still kept. */
+  signal: AbortSignal;
+  /** Called once the answer is kept, before the model is asked. */
+  kept(): void;
+}
+
 /** What marking an answer produced: the answer block, and what follows from it. */
 export interface Answered {
   ref: Ref;
@@ -140,6 +161,25 @@ export interface Graduation {
   snapshot: string;
   threads: Thread[];
   folders: string[];
+}
+
+/** Another device can write the note while an answer is being kept. Each try finds the answer again. */
+const KEEP_ATTEMPTS = 4;
+const KEEP_PAUSE_MS = 150;
+/** After this no new try starts: someone who has finished is waiting to read that it is kept. */
+const KEEP_WITHIN_MS = 1500;
+
+/**
+ * Pure: whether the note on disk holds both the answer's id and its link. An
+ * outside write in the same instant can put back an older note without them,
+ * and nobody is told; "kept" is said only of what is there.
+ */
+function isLinked(content: string, picked: PickedAnswer, ref: Ref, source: Ref): boolean {
+  const ask = findAnswer(parseAsks(content, () => true), picked);
+  const properties = /^---\r?\n[\s\S]*?\n---/.exec(content)?.[0] ?? '';
+  // YAML may fold a long link over lines, and escapes some characters.
+  const bare = (text: string): string => text.replace(/[\s\\]/g, '');
+  return !!ask && keptId(ask) === ref.blockId && bare(properties).includes(bare(formatRef(source)));
 }
 
 const NO_PIECE_FOLDER = 'Add a folder for your writing in settings first. A Piece goes into one of them.';
@@ -449,15 +489,80 @@ export class Interview {
   // Answering
 
   /**
-   * Mark whichever Ask's answer the cursor sits in, then go looking for what
-   * follows. The caller reads the note and the line while the editor still
-   * holds the focus and hands them over; which Ask that line is under, and
-   * every way this can refuse, is decided here.
+   * Finish for now: keep whichever Ask's answer the cursor sits in, say so,
+   * and stop. No model call, on or off, now or later: a sitting can end here.
+   * True when the answer is kept, by this press or an earlier one.
+   */
+  async finish(picked: Picked): Promise<boolean> {
+    const kept = await this.keep(picked);
+    if (kept?.already) this.surface.notice('This answer is already kept.');
+    return kept !== null;
+  }
+
+  /** Whether the line is in an answer already kept, read from the text in the editor. Writes nothing. */
+  keptAt(picked: Picked): boolean {
+    const ask = askAt(asksIn(this.app, picked.file, picked.document), picked.line);
+    return !!ask && keptId(ask) !== null;
+  }
+
+  /**
+   * Keep an answer: its block id, its `answers` link, and the Closing move its
+   * source calls for. Everything that finishing and following up share. The
+   * caller reads the note and the line while the editor still holds the focus
+   * and hands them over; which Ask that line is under, and every way this can
+   * refuse, is decided here. The line is used once, on the text it was read
+   * with; from there on the answer is known by its Ask and its words. Null
+   * when it refused, in one line the owner reads.
+   */
+  private async keep(picked: Picked): Promise<{ ref: Ref; ask: Ask; already: boolean } | null> {
+    const { file, line, document } = picked;
+    const { sittingsFolder, bankFolder } = this.host.settings;
+    if (!isSitting(file, sittingsFolder)) {
+      this.surface.notice('Open the daily note that holds the answer first.');
+      return null;
+    }
+    const pressed = pickAnswer(file.path, document, line);
+    if (!pressed) {
+      this.surface.notice(headingReason(document, line) ?? 'Put the cursor in an answer, or on its question, then try again.');
+      return null;
+    }
+    const until = Date.now() + KEEP_WITHIN_MS;
+    for (let attempt = 1; attempt === 1 || (attempt <= KEEP_ATTEMPTS && Date.now() < until); attempt++) {
+      if (attempt > 1) await new Promise((resolve) => { window.setTimeout(resolve, KEEP_PAUSE_MS); });
+      await this.surface.settle(file);
+      const ask = findAnswer(await asksOf(this.app, file), pressed);
+      // Words were there at the press, so an empty answer here is an old note, not an empty answer.
+      if (!ask || (pressed.text && !ask.firstParagraph)) continue;
+      const heading = ask.firstParagraph ? null : headingReason(document, line);
+      if (heading) {
+        this.surface.notice(heading);
+        return null;
+      }
+      const id = keptId(ask);
+      const marked: Marked = id ? { kind: 'ok', ref: refOf(file, id) } : await markAnswered(this.app, file, ask);
+      if (marked.kind === 'refused') {
+        if (marked.reason === NOTE_CHANGED) continue;
+        this.surface.notice(marked.reason);
+        return null;
+      }
+      const source = parseRef(ask.sourceRef);
+      if (!id && source && !isLinked(await this.app.vault.read(file), pressed, marked.ref, source)) continue;
+      // A Closing move answers somewhere else too (the Bookmark writes `next`);
+      // an ordinary question does not. The source decides, never the file it
+      // sits in. It runs before the owner is told the answer is kept.
+      if (source) await runClosing(this.app, file, source, marked.ref, bankFolder);
+      if (!id) this.surface.notice('Answer kept, and linked to its question.');
+      return { ref: marked.ref, ask, already: id !== null };
+    }
+    this.surface.notice(NOTE_CHANGED);
+    return null;
+  }
+
+  /**
+   * Keep the answer the cursor sits in, then go looking for what follows.
    *
-   * **An answer already linked is not refused.** Marking it again writes
-   * nothing — `ensureSourceBlockId` hands back the id it already has and
-   * `linkBoth` skips a link that is already there — and the Follow-ups are
-   * composed afresh. That is how the owner asks for another question about an
+   * **An answer already kept is not refused.** Nothing is written, and the
+   * Follow-ups are composed afresh. That is how the owner asks for another question about an
    * answer: put the cursor in it and run this again, today or next week. It
    * refused with "This answer is already linked." until 2026-09-17, which made
    * the Follow-up reachable exactly once, in the seconds after marking, and
@@ -465,32 +570,14 @@ export class Interview {
    *
    * Null when nothing was marked. Every refusal is one line the owner reads.
    */
-  async markAt(picked: { file: TFile; line: number }): Promise<Answered | null> {
-    const { file, line } = picked;
-    if (!isSitting(file, this.host.settings.sittingsFolder)) {
-      this.surface.notice('The active note is not a Sitting.');
-      return null;
-    }
-    const ask = (await asksOf(this.app, file)).find((a) => a.answer.start <= line && line < a.answer.end);
-    if (!ask) {
-      this.surface.notice('The cursor is not under an Ask.');
-      return null;
-    }
-
-    const { bankFolder } = this.host.settings;
-    const marked = await markAnswered(this.app, file, ask);
-    if (marked.kind === 'refused') {
-      this.surface.notice(marked.reason);
-      return null;
-    }
-    if (!ask.answered) this.surface.notice('Answer linked.');
-    // A Closing move answers somewhere else too (the Bookmark writes `next`);
-    // an ordinary question does not. The source decides, never the file it
-    // sits in.
-    const source = parseRef(ask.sourceRef);
-    if (source) await runClosing(this.app, file, source, marked.ref, bankFolder);
-    const followed = await this.followUps(file, ask, []);
-    return { ref: marked.ref, ask, questions: followed.questions, error: followed.error };
+  async markAt(picked: Picked, turn?: Turn): Promise<Answered | null> {
+    const kept = await this.keep(picked);
+    if (!kept) return null;
+    const { ref, ask } = kept;
+    turn?.kept();
+    const followed = await this.followUps(picked.file, ask, ref, [], turn?.signal);
+    if (turn?.signal.aborted) return null;
+    return { ref, ask, questions: followed.questions, error: followed.error };
   }
 
   /**
@@ -498,8 +585,8 @@ export class Interview {
    * chooser showed; it joins the asked set, so none of it can come back.
    * Nothing is written: the offer lives in the modal, which hands it back.
    */
-  moreFollowUps(file: TFile, answered: Answered, offered: string[]): Promise<Composed<string>> {
-    return this.followUps(file, answered.ask, offered);
+  moreFollowUps(file: TFile, answered: Answered, offered: string[], signal?: AbortSignal): Promise<Composed<string>> {
+    return this.followUps(file, answered.ask, answered.ref, offered, signal);
   }
 
   /**
@@ -512,13 +599,19 @@ export class Interview {
    * on `ask` were parsed before that write, so they no longer point at the
    * answer. Measured 2026-09-16: handed a stale range, bonsai was shown the
    * Ask callout and composed a follow-up to the question's own text.
+   *
+   * The answer is found by the id it was just given. Its question is not
+   * enough: asked twice, the first answer was read for the second.
    */
-  private async followUps(file: TFile, ask: Ask, offered: string[]): Promise<Composed<string>> {
+  private async followUps(file: TFile, ask: Ask, ref: Ref, offered: string[], signal?: AbortSignal): Promise<Composed<string>> {
     const { model } = this.host;
     if (!model.available) return { questions: [], error: null };
     const content = await this.app.vault.cachedRead(file);
+    if (signal?.aborted) return { questions: [], error: null };
     const asks = parseAsks(content);
-    const fresh = asks.find((a) => a.sourceRef === ask.sourceRef && a.question === ask.question) ?? ask;
+    const carries = new RegExp(`\\s\\^${ref.blockId ?? ''}\\s*$`, 'm');
+    const fresh = asks.find((a) => a.sourceRef === ask.sourceRef && a.question === ask.question && carries.test(a.firstParagraphText ?? ''));
+    if (!fresh) return { questions: [], error: null };
     const answer = answerText(content, fresh);
     if (!answer) return { questions: [], error: null };
     const target = readTarget(this.app, file)?.basename ?? ME_BASENAME;
@@ -529,7 +622,7 @@ export class Interview {
     const earlier = earlierInThread(content, isHere, fresh);
     const { settings } = this.host;
     const voice = { stance: stanceOf(settings), lens: lensText(settings.followUpLens, FOLLOW_UP_LENS) };
-    return model.composeFollowUps(ask.question, answer, earlier, [...alsoAsked, ...offered], target, voice);
+    return model.composeFollowUps(ask.question, answer, earlier, [...alsoAsked, ...offered], target, voice, signal);
   }
 
   /** Write one of the offered Follow-ups as an Ask, cited to the answer it came from. */

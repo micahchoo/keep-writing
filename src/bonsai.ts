@@ -55,6 +55,8 @@ export interface BonsaiConfig {
   maxTokens?: number;
   timeoutMs?: number;
   onLog?: (entry: CallLog) => void;
+  /** Aborted, no further call leaves: not a retry, not a second arm. A call already out is not recalled. */
+  signal?: AbortSignal;
 }
 
 const DEFAULT_TIMEOUT_MS = 30_000;
@@ -229,6 +231,7 @@ async function runJob<T>(
   let rejected: Rejected | undefined;
 
   for (let attempt = 1; attempt <= 2; attempt++) {
+    if (cfg.signal?.aborted) return { kind: 'abstain' };
     // The retry is a real exchange: the model's rejected turn, then the
     // reason. Measured 2026-09-13 at temperature 0, bonsai repeats a rejected
     // answer under this shape as readily as under a correction appended to the

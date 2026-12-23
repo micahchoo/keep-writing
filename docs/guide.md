@@ -206,9 +206,25 @@ The paragraph a question came from is never written, not even an id. A paragraph
 There is no code path that inserts, edits or rewords prose. The body of a note is yours. Nothing is written without you picking it first, and Escape always means no.
 
 
-## Ask for follow-ups again
+## Finish for now
 
-Follow-ups live in the chooser that shows them. Press Escape and they are gone. To get new ones, put the cursor back in the answer and run **Mark this answer done, and follow up** again. The link is already there, so nothing is written twice, and the model composes fresh questions.
+When you have written enough, put the cursor in the answer, or on its question, and run **Finish for now**. The message **Answer kept, and linked to its question** says that it is done. The answer gets a block id, and the note gets a link to the question under `answers`. The model is not called, whether AI questions are on or off, and no question comes after.
+
+- You do not have to wait for Obsidian to save. What you typed a moment ago is part of the answer.
+- If the closing question is the one you answered, its place for tomorrow is written too.
+- On an answer that is already kept, it says so and leaves the answer as it is.
+- With nothing written, it says so, and the question stays open.
+- If a follow-up is still being composed, finishing stops it. The list of questions does not open.
+- A heading ends an answer. Words below a heading, or an answer that starts with one, cannot be kept until you put a line of words above it. The message says so.
+- If another device changes the note in the same moment, your answer is found again by its question and its words. If that is not certain, the message asks you to try again.
+
+You can keep typing in a finished answer. The link stays with it.
+
+With AI questions off, the right-click menu shows only **Finish for now**, because a follow-up needs the model. The command **Mark this answer done, and follow up** stays in the palette, so a hotkey you gave it still keeps the answer.
+
+## Ask for a follow-up later
+
+Follow-ups live in the chooser that shows them. Press Escape and they are gone. To get new ones, put the cursor back in the answer and run **Mark this answer done, and follow up** again. This also works on an answer you finished without one, on any later day. In the right-click menu of a kept answer it is called **Ask a follow-up**. The link is already there, so nothing is written twice, and the model composes fresh questions.
 
 To take back a mark, delete the entry from the note's `answers` property. The source then comes back into the draw.
 

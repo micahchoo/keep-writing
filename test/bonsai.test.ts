@@ -72,6 +72,17 @@ describe('composeFollowUps with a fake server', () => {
     const out = await composeFollowUps(cfg(['{"questions":["Tell me more."]}', '{"questions":["Still no."]}']), 'q?', ANSWER, [], [], 'me', FOLLOW_UP_VOICE);
     expect(out).toEqual([]);
   });
+  test('stopped after a reply, no retry and no second arm leaves', async () => {
+    let calls = 0;
+    const stop = new AbortController();
+    const c = cfg(['not json']);
+    const f = c.fetcher;
+    c.fetcher = (u, i) => { calls++; stop.abort(); return f(u, i); };
+    c.signal = stop.signal;
+    expect(await composeFollowUps(c, 'q?', ANSWER, [], [], 'me', FOLLOW_UP_VOICE)).toEqual([]);
+    expect(calls).toBe(1);
+  });
+
   test('abstain is empty without retry', async () => {
     let calls = 0;
     const c = cfg(['{"abstain":true}']);

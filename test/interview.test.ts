@@ -96,6 +96,8 @@ function open(notes: Record<string, string>, model: Model = OFF, hooks: VaultHoo
     notices: [] as string[],
     /** Whether the owner is looking at the note an Ask lands in. */
     landing: true,
+    /** What the owner has typed that Obsidian has not saved yet; `settle` saves it. */
+    unsaved: null as (() => Promise<unknown>) | null,
   };
   const host: InterviewHost = {
     app: v.app,
@@ -111,6 +113,10 @@ function open(notes: Record<string, string>, model: Model = OFF, hooks: VaultHoo
       return true;
     },
     notice: (message) => surface.notices.push(message),
+    settle: async () => {
+      await surface.unsaved?.();
+      surface.unsaved = null;
+    },
   });
   return { v, interview, surface, host };
 }
@@ -667,11 +673,11 @@ describe('answering', () => {
   test('the Follow-up is composed with the owner’s Lens and Stance, or the shipped ones', async () => {
     const { model, seen } = recordingModel({ followUps: ['which bone did you weight it to?'] });
     const shipped = open(answered(), model);
-    await shipped.interview.markAt({ file: shipped.v.file(TODAY), line: 8 });
+    await shipped.interview.markAt({ file: shipped.v.file(TODAY), line: 8, document: shipped.v.text(TODAY) });
     const own = open(answered(), model);
     own.host.settings.followUpLens = 'Ask for the next thing they did.';
     own.host.settings.stance = 'You are a patient oral historian.';
-    await own.interview.markAt({ file: own.v.file(TODAY), line: 8 });
+    await own.interview.markAt({ file: own.v.file(TODAY), line: 8, document: own.v.text(TODAY) });
     expect(seen.followUp.map((f) => [f.lens, f.stance])).toEqual([
       [FOLLOW_UP_LENS, STANCE],
       ['Ask for the next thing they did.', 'You are a patient oral historian.'],
@@ -681,9 +687,9 @@ describe('answering', () => {
   test('marking links the answer at birth, then asks bonsai what follows', async () => {
     const { model, seen } = recordingModel({ followUps: ['which bone did you weight it to?'] });
     const { v, interview, surface } = open(answered(), model);
-    const marked = await interview.markAt({ file: v.file(TODAY), line: 8 });
+    const marked = await interview.markAt({ file: v.file(TODAY), line: 8, document: v.text(TODAY) });
 
-    expect(surface.notices).toContain('Answer linked.');
+    expect(surface.notices).toContain('Answer kept, and linked to its question.');
     expect(v.frontmatter(TODAY)['answers']).toEqual(['[[Bank/craft#^b1]]']);
 
     // The Follow-up is measured against every other question this Sitting put.
@@ -719,7 +725,7 @@ describe('answering', () => {
       ].join('\n'),
       'Bank/craft.md': '---\nkind: bank\n---\n\n- what broke in the rig? #register/episode ^b1\n',
     }, model);
-    await interview.markAt({ file: v.file(TODAY), line: 13 });
+    await interview.markAt({ file: v.file(TODAY), line: 13, document: v.text(TODAY) });
 
     expect(seen.followUp[0]?.question).toBe('which bone did you weight it to?');
     expect(seen.followUp[0]?.earlier).toEqual([{ question: 'what broke in the rig?', answer: ANSWERED }]);
@@ -729,7 +735,7 @@ describe('answering', () => {
     const { model } = recordingModel({ followUps: ['which bone did you weight it to?'] });
     const { v, interview } = open(answered(), model);
     const sitting = v.file(TODAY);
-    const marked = await interview.markAt({ file: sitting, line: 8 });
+    const marked = await interview.markAt({ file: sitting, line: 8, document: v.text(TODAY) });
     await interview.acceptFollowUp(sitting, marked?.questions[0] as string, marked?.ref as NonNullable<typeof marked>['ref']);
 
     const id = /\^([a-z0-9]{6})/.exec(v.text(TODAY))?.[1];
@@ -739,7 +745,7 @@ describe('answering', () => {
 
   test('with the model off, marking still links the answer and asks nothing', async () => {
     const { v, interview } = open(answered());
-    const marked = await interview.markAt({ file: v.file(TODAY), line: 8 });
+    const marked = await interview.markAt({ file: v.file(TODAY), line: 8, document: v.text(TODAY) });
     expect(v.frontmatter(TODAY)['answers']).toEqual(['[[Bank/craft#^b1]]']);
     expect(marked?.questions).toEqual([]);
   });
@@ -767,7 +773,7 @@ describe('answering', () => {
       'Bank/closing.md':
         '---\nkind: bank\n---\n\n- where should we pick up? #register/intention #role/bookmark ^bm1\n',
     });
-    await interview.markAt({ file: v.file(TODAY), line: 9 });
+    await interview.markAt({ file: v.file(TODAY), line: 9, document: v.text(TODAY) });
     expect(v.frontmatter('Domains/Blender.md')['next']).toMatch(/^\[\[Sittings\/2026-09-15#\^/);
   });
 
@@ -777,15 +783,15 @@ describe('answering', () => {
   describe('every way marking refuses', () => {
     test('a note that is not a Sitting refuses, and writes nothing', async () => {
       const { v, interview, surface } = open(answered());
-      expect(await interview.markAt({ file: v.file('Pieces/cities.md'), line: 5 })).toBeNull();
-      expect(surface.notices).toEqual(['The active note is not a Sitting.']);
+      expect(await interview.markAt({ file: v.file('Pieces/cities.md'), line: 5, document: v.text('Pieces/cities.md') })).toBeNull();
+      expect(surface.notices).toEqual(['Open the daily note that holds the answer first.']);
       expect(v.writes).toHaveLength(0);
     });
 
     test('a line under no Ask refuses, and writes nothing', async () => {
       const { v, interview, surface } = open(answered());
-      expect(await interview.markAt({ file: v.file(TODAY), line: 3 })).toBeNull();
-      expect(surface.notices).toEqual(['The cursor is not under an Ask.']);
+      expect(await interview.markAt({ file: v.file(TODAY), line: 3, document: v.text(TODAY) })).toBeNull();
+      expect(surface.notices).toEqual(['Put the cursor in an answer, or on its question, then try again.']);
       expect(v.writes).toHaveLength(0);
     });
 
@@ -795,12 +801,12 @@ describe('answering', () => {
     test('an answer already linked is marked again, writes nothing, and composes afresh', async () => {
       const { model, seen } = recordingModel({ followUps: ['which bone did you weight it to?'] });
       const { v, interview, surface } = open(answered(), model);
-      await interview.markAt({ file: v.file(TODAY), line: 8 });
+      await interview.markAt({ file: v.file(TODAY), line: 8, document: v.text(TODAY) });
       const before = v.text(TODAY);
       // The frontmatter write moved every body line down; find the answer again.
       const moved = (parseAsks(v.text(TODAY))[0] as Ask).firstParagraph?.start as number;
 
-      const again = await interview.markAt({ file: v.file(TODAY), line: moved });
+      const again = await interview.markAt({ file: v.file(TODAY), line: moved, document: v.text(TODAY) });
 
       expect(again?.questions).toEqual(['which bone did you weight it to?']);
       expect(seen.followUp).toHaveLength(2);
@@ -810,7 +816,7 @@ describe('answering', () => {
       expect(v.text(TODAY)).toBe(before);
       expect(v.frontmatter(TODAY)['answers']).toEqual(['[[Bank/craft#^b1]]']);
       // And it is not announced twice.
-      expect(surface.notices).toEqual(['Answer linked.']);
+      expect(surface.notices).toEqual(['Answer kept, and linked to its question.']);
     });
 
     // The chooser's "Different questions": the offer lives in the modal, and
@@ -819,7 +825,7 @@ describe('answering', () => {
     test('asking for different Follow-ups measures them against what was offered', async () => {
       const { model, seen } = recordingModel({ followUps: ['what did the hips do?'] });
       const { v, interview } = open(answered(), model);
-      const marked = await interview.markAt({ file: v.file(TODAY), line: 8 });
+      const marked = await interview.markAt({ file: v.file(TODAY), line: 8, document: v.text(TODAY) });
       const before = v.text(TODAY);
 
       const more = await interview.moreFollowUps(v.file(TODAY), marked as NonNullable<typeof marked>, ['which bone?']);
@@ -834,10 +840,212 @@ describe('answering', () => {
     // markAnswered hands back the reason; this is the Surface saying it.
     test('an Ask with nothing written under it refuses in the owner’s words', async () => {
       const { v, interview, surface } = open(answered());
-      expect(await interview.markAt({ file: v.file(TODAY), line: 12 })).toBeNull();
-      expect(surface.notices).toEqual(['No answer under this Ask yet.']);
+      expect(await interview.markAt({ file: v.file(TODAY), line: 12, document: v.text(TODAY) })).toBeNull();
+      expect(surface.notices).toEqual(['Nothing is written under this question yet. It stays open.']);
       expect(v.writes).toHaveLength(0);
     });
+  });
+});
+
+// Finish for now: the answer is kept and the sitting can end there. The model
+// is on in nearly every test here, because "no question after it" is only a
+// promise when a question could have been asked.
+describe('finishing', () => {
+  const Q1 = ['> [!ask] what is in the top drawer?', '> from [[Bank/lab#^b1]]', ''];
+  const Q2 = ['> [!ask] what did you drink today?', '> from [[Bank/lab#^b2]]', ''];
+  const KEPT = 'Answer kept, and linked to its question.';
+  const day = (...body: string[]) => ({
+    [TODAY]: ['---', 'mood: calm', '---', '', '## Asked', '', ...body, ''].join('\n'),
+    'Bank/lab.md': '---\nkind: bank\n---\n\n- what is in the top drawer? ^b1\n- what did you drink today? ^b2\n- where should we pick up? #role/bookmark ^bm1\n',
+    'me.md': '---\ntitle: me\n---\n\nThe self.\n',
+  });
+  const lineOf = (v: ReturnType<typeof fakeVault>, words: string) => v.text(TODAY).split('\n').findIndex((l) => l.startsWith(words));
+  const at = (v: ReturnType<typeof fakeVault>, words: string) => ({ file: v.file(TODAY), line: lineOf(v, words), document: v.text(TODAY) });
+
+  test('keeps the answer, says so once, and never calls the model that is on', async () => {
+    const { model, seen } = recordingModel({ followUps: ['which key?'] });
+    const { v, interview, surface } = open(day(...Q1, 'A brass key.'), model);
+    expect(await interview.finish(at(v, 'A brass key.'))).toBe(true);
+    expect(v.frontmatter(TODAY)['answers']).toEqual(['[[Bank/lab#^b1]]']);
+    expect(v.text(TODAY)).toMatch(/^A brass key\. \^[a-z0-9]{6}$/m);
+    expect(surface.notices).toEqual([KEPT]);
+    expect(seen.followUp).toHaveLength(0);
+  });
+
+  test('the words are the owner’s: only an id and a property are added', async () => {
+    const { v, interview } = open(day(...Q1, 'A brass key.', '', 'And dust.'));
+    const before = v.text(TODAY);
+    await interview.finish(at(v, 'And dust.'));
+    const after = v.text(TODAY).replace(/ \^[a-z0-9]{6}$/m, '').replace(/^answers:\n {2}- .*\n/m, '');
+    expect(after).toBe(before);
+  });
+
+  test('an answer kept already is left as it is, and said to be kept', async () => {
+    const { model, seen } = recordingModel({ followUps: ['which key?'] });
+    const { v, interview, surface } = open(day(...Q1, 'A brass key.'), model);
+    await interview.finish(at(v, 'A brass key.'));
+    v.writes.length = 0;
+    surface.notices.length = 0;
+    expect(await interview.finish(at(v, 'A brass key.'))).toBe(true);
+    expect(v.writes).toHaveLength(0);
+    expect(surface.notices).toEqual(['This answer is already kept.']);
+    expect(seen.followUp).toHaveLength(0);
+  });
+
+  test('a follow-up can still be asked for after finishing', async () => {
+    const { model } = recordingModel({ followUps: ['which key?'] });
+    const { v, interview } = open(day(...Q1, 'A brass key.'), model);
+    await interview.finish(at(v, 'A brass key.'));
+    expect((await interview.markAt(at(v, 'A brass key.')))?.questions).toEqual(['which key?']);
+  });
+
+  test('the closing question still leaves its place, with no model call', async () => {
+    const { model, seen } = recordingModel({ followUps: ['which key?'] });
+    const { v, interview } = open(day('## Closing', '', '> [!ask] where should we pick up?', '> from [[Bank/lab#^bm1]]', '', 'The shed.'), model);
+    await interview.finish(at(v, 'The shed.'));
+    expect(v.frontmatter('me.md')['next']).toMatch(/^\[\[Sittings\/2026-09-15#\^/);
+    expect(seen.followUp).toHaveLength(0);
+  });
+
+  // Obsidian saves about two seconds after the last keystroke. Someone who
+  // writes one line and finishes is inside those two seconds.
+  test('what was typed a moment ago is part of the answer', async () => {
+    const { v, interview, surface } = open(day(...Q1, ''));
+    const document = `${v.text(TODAY).trimEnd()}\n\nA brass key.\n`;
+    surface.unsaved = () => v.app.vault.process(v.file(TODAY), () => document);
+    expect(await interview.finish({ file: v.file(TODAY), line: 10, document })).toBe(true);
+    expect(v.text(TODAY)).toMatch(/^A brass key\. \^/m);
+  });
+
+  test('a short answer is kept though its words are elsewhere in the note', async () => {
+    const { v, interview, surface } = open(day(...Q1, 'Tea tins.', '', ...Q2, 'Tea'));
+    await interview.finish({ file: v.file(TODAY), line: v.text(TODAY).split('\n').indexOf('Tea'), document: v.text(TODAY) });
+    expect(surface.notices).toEqual([KEPT]);
+    expect(v.text(TODAY)).toMatch(/^Tea \^[a-z0-9]{6}$/m);
+    expect(v.text(TODAY)).toMatch(/^Tea tins\.$/m);
+  });
+
+  test('the same question asked twice: each answer is kept on its own', async () => {
+    const { v, interview, surface } = open(day(...Q1, 'Tea', '', ...Q1, 'Tea'));
+    await interview.finish({ file: v.file(TODAY), line: v.text(TODAY).split('\n').lastIndexOf('Tea'), document: v.text(TODAY) });
+    expect(v.text(TODAY)).toMatch(/^Tea$[\s\S]*^Tea \^[a-z0-9]{6}$/m);
+    await interview.finish({ file: v.file(TODAY), line: v.text(TODAY).split('\n').indexOf('Tea'), document: v.text(TODAY) });
+    expect(surface.notices).toEqual([KEPT, KEPT]);
+    expect(v.text(TODAY).match(/^Tea \^/gm)).toHaveLength(2);
+  });
+
+  test('with the cursor on the question, its answer is kept', async () => {
+    const { v, interview } = open(day(...Q1, 'A brass key.'));
+    expect(await interview.finish(at(v, '> [!ask]'))).toBe(true);
+    expect(v.text(TODAY)).toMatch(/^A brass key\. \^/m);
+  });
+
+  test('nothing written: the question stays open and nothing is written', async () => {
+    const { v, interview, surface } = open(day(...Q1, ''));
+    expect(await interview.finish(at(v, '> [!ask]'))).toBe(false);
+    expect(surface.notices).toEqual(['Nothing is written under this question yet. It stays open.']);
+    expect(v.writes).toHaveLength(0);
+  });
+
+  test('an answer that opens with a quote says why it cannot be linked', async () => {
+    const { v, interview, surface } = open(day(...Q1, '```', 'code', '```'));
+    expect(await interview.finish(at(v, 'code'))).toBe(false);
+    expect(surface.notices).toEqual(['This answer opens with a quote, a table, code or another block that cannot carry the link. Put a line of words first.']);
+    expect(v.writes).toHaveLength(0);
+  });
+
+  // A sync writes above the answer between the press and the mark. The line
+  // number then names the answer above.
+  test('lines that arrive above while finishing do not move the mark to another answer', async () => {
+    const { v, interview, surface } = open(day(...Q2, 'Mother.', '', ...Q1, 'The lamp'));
+    const press = at(v, 'The lamp');
+    surface.unsaved = () => v.app.vault.process(v.file(TODAY), (t) => t.replace('## Asked', 'a\nb\nc\nd\n\n## Asked'));
+    expect(await interview.finish(press)).toBe(true);
+    expect(v.text(TODAY)).toMatch(/^The lamp \^[a-z0-9]{6}$/m);
+    expect(v.text(TODAY)).toMatch(/^Mother\.$/m);
+    expect(v.frontmatter(TODAY)['answers']).toEqual(['[[Bank/lab#^b1]]']);
+  });
+
+  test('a mark that an outside write undid is made again before it is called kept', async () => {
+    const { v, interview, surface } = open(day(...Q1, 'The lamp'));
+    const press = at(v, 'The lamp');
+    const before = v.text(TODAY);
+    const write = v.app.fileManager.processFrontMatter.bind(v.app.fileManager);
+    let undone = 0;
+    v.app.fileManager.processFrontMatter = async (f, fn) => {
+      await write(f, fn);
+      if (undone++ === 0) await v.app.vault.process(v.file(TODAY), () => before);
+    };
+    expect(await interview.finish(press)).toBe(true);
+    expect(surface.notices).toEqual([KEPT]);
+    expect(v.text(TODAY)).toMatch(/^The lamp \^[a-z0-9]{6}$/m);
+    expect(v.frontmatter(TODAY)['answers']).toEqual(['[[Bank/lab#^b1]]']);
+  });
+
+  test('words that an outside write removed are not called unwritten', async () => {
+    const { v, interview, surface } = open(day(...Q1, 'The lamp'));
+    const press = at(v, 'The lamp');
+    surface.unsaved = () => v.app.vault.process(v.file(TODAY), (t) => t.replace('The lamp', ''));
+    expect(await interview.finish(press)).toBe(false);
+    expect(surface.notices).toEqual(['The note changed at that moment, so the answer is not kept. Try again.']);
+  });
+
+  test('an answer that cannot be told from its twin any more is refused, and nothing is written', async () => {
+    const { v, interview, surface } = open(day(...Q1, 'Tea', '', ...Q1, 'Tins'));
+    const press = at(v, 'Tins');
+    surface.unsaved = () => v.app.vault.process(v.file(TODAY), (t) => t.replace('Tins', 'Boxes'));
+    v.writes.length = 0;
+    expect(await interview.finish(press)).toBe(false);
+    expect(surface.notices).toEqual(['The note changed at that moment, so the answer is not kept. Try again.']);
+    expect(v.writes).toHaveLength(1);
+  });
+
+  test('an id of the owner’s own further down a list does not make the answer kept', async () => {
+    const { v, interview, surface } = open(day(...Q1, 'Chair', '', ...Q1, '- a', '- b ^mine'));
+    await interview.finish(at(v, 'Chair'));
+    surface.notices.length = 0;
+    await interview.finish(at(v, '- b'));
+    expect(surface.notices).toEqual([KEPT]);
+    expect(v.text(TODAY)).toMatch(/^- a \^[a-z0-9]{6}\n- b \^mine$/m);
+  });
+
+  test('of one question asked twice, a follow-up reads the answer it was asked about', async () => {
+    const { model, seen } = recordingModel({ followUps: ['which?'] });
+    const { v, interview } = open(day(...Q1, 'Chair', '', ...Q1, 'Lamp'), model);
+    await interview.markAt(at(v, 'Lamp'));
+    await interview.markAt(at(v, 'Chair'));
+    expect(seen.followUp.map((f) => f.answer)).toEqual(['Lamp', 'Chair']);
+  });
+
+  test('a follow-up stopped while the answer is being kept keeps it and never calls the model', async () => {
+    const { model, seen } = recordingModel({ followUps: ['which key?'] });
+    const { v, interview, surface } = open(day(...Q1, 'A brass key.'), model);
+    const stop = new AbortController();
+    const asked = await interview.markAt(at(v, 'A brass key.'), { signal: stop.signal, kept: () => stop.abort() });
+    expect(asked).toBeNull();
+    expect(surface.notices).toEqual([KEPT]);
+    expect(seen.followUp).toHaveLength(0);
+  });
+
+  test('a heading that hides the answer is given as the reason', async () => {
+    const reason = async (words: string, ...body: string[]) => {
+      const { v, interview, surface } = open(day(...body));
+      expect(await interview.finish(at(v, words))).toBe(false);
+      return surface.notices;
+    };
+    const starts = ['This answer starts with a heading, and a heading ends an answer. Put a line of words above it, then try again.'];
+    expect(await reason('### Chairs', ...Q1, '### Chairs', '', 'A red one.')).toEqual(starts);
+    expect(await reason('A red one.', ...Q1, '### Chairs', '', 'A red one.')).toEqual(starts);
+    expect(await reason('> [!ask]', ...Q1, '### Chairs', '', 'A red one.')).toEqual(starts);
+    expect(await reason('A red one.', ...Q1, 'Some.', '', '### Chairs', '', 'A red one.')).toEqual(['A heading ends the answer, and the cursor is below one. Put the cursor above the heading, then try again.']);
+    expect(await reason('Later.', ...Q1, '## Notes', '', 'Later.')).toEqual(['Put the cursor in an answer, or on its question, then try again.']);
+  });
+
+  test('whether an answer is kept is read from the text in the editor', async () => {
+    const { v, interview } = open(day(...Q1, 'A brass key.', '', ...Q2, 'Tea'));
+    await interview.finish(at(v, 'A brass key.'));
+    const kept = (words: string) => interview.keptAt(at(v, words));
+    expect([kept('A brass key.'), kept('Tea'), kept('## Asked')]).toEqual([true, false, false]);
   });
 });
 
@@ -962,14 +1170,14 @@ describe('why nothing was composed', () => {
   test('marking an answer carries the reason too', async () => {
     const { model } = recordingModel({ error: FAILURE });
     const { v, interview } = open(sitting(), model);
-    const marked = await interview.markAt({ file: v.file(TODAY), line: 8 });
+    const marked = await interview.markAt({ file: v.file(TODAY), line: 8, document: v.text(TODAY) });
     expect(marked?.questions).toEqual([]);
     expect(marked?.error).toBe(FAILURE);
   });
 
   test('with the model off, nothing composed is nothing wrong', async () => {
     const { v, interview } = open(sitting());
-    const marked = await interview.markAt({ file: v.file(TODAY), line: 8 });
+    const marked = await interview.markAt({ file: v.file(TODAY), line: 8, document: v.text(TODAY) });
     expect(marked?.questions).toEqual([]);
     expect(marked?.error).toBeNull();
   });

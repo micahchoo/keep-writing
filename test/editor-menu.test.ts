@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { addMenuActions } from '../src/main';
+import { addMenuActions, answerActions } from '../src/main';
 import type { MenuAction } from '../src/main';
 
 // The right-click submenu. `MenuItem.setSubmenu` is undocumented: present in
@@ -66,5 +66,21 @@ describe('the editor menu', () => {
     addMenuActions(menu as never, ACTIONS, false);
     menu.items[1]!.clicked!();
     expect(ran).toEqual(['mark']);
+  });
+});
+
+describe('what the menu offers on an answer', () => {
+  const titles = (kept: boolean, modelOn: boolean) => answerActions(kept, modelOn, () => {}, () => {}).map((a) => a.title);
+
+  test('finishing comes first, and a follow-up is a separate choice', () => {
+    expect(titles(false, true)).toEqual(['Finish for now', 'Mark this answer done, and follow up']);
+  });
+
+  test('on an answer already kept, the follow-up is named for what is left to do', () => {
+    expect(titles(true, true)).toEqual(['Finish for now', 'Ask a follow-up']);
+  });
+
+  test('with AI questions off there is one item, not two that do the same', () => {
+    expect(titles(false, false)).toEqual(['Finish for now']);
   });
 });
