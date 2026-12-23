@@ -39,7 +39,7 @@ describe('leaving', () => {
 
   test('an empty note takes words, and one press there says that nothing is written', async () => {
     const v = fakeVault({ 'New.md': '' });
-    expect(leavePlace(v.app, v.file('New.md'), '', 0, null)).rejects.toThrow('Nothing is written here yet');
+    await expect(leavePlace(v.app, v.file('New.md'), '', 0, null)).rejects.toThrow('Nothing is written here yet');
     expect(v.writes).toHaveLength(0);
     await leavePlace(v.app, v.file('New.md'), '', 0, 'begin with the key');
     expect(await waiting(v)).toMatchObject({ says: 'begin with the key', there: true });
@@ -84,23 +84,23 @@ describe('leaving', () => {
   test('a property of that name that is not a place is the person\'s', async () => {
     const text = `---\nreturn-to: the library\n---\n${BODY}`;
     const v = fakeVault({ [NOTE]: text });
-    expect(leave(v, NOTE, 'latch')).rejects.toThrow('already has a property named return-to');
+    await expect(leave(v, NOTE, 'latch')).rejects.toThrow('already has a property named return-to');
     expect(v.text(NOTE)).toBe(text);
   });
 
   test('properties that cannot be read: nothing is written', async () => {
     const text = `---\ntitle: "The shed\ntags: [a\n---\n${BODY}`;
     const v = fakeVault({ [NOTE]: text });
-    expect(leave(v, NOTE, 'latch')).rejects.toThrow('cannot be read');
+    await expect(leave(v, NOTE, 'latch')).rejects.toThrow('cannot be read');
     expect(v.text(NOTE)).toBe(text);
   });
 
   test('a write that did not reach the disk is not called left', async () => {
     const v = fakeVault({ [NOTE]: BODY });
     v.app.vault.process = async (_f, change) => change(BODY);
-    expect(leave(v, NOTE, 'latch')).rejects.toThrow('was not saved');
+    await expect(leave(v, NOTE, 'latch')).rejects.toThrow('was not saved');
     v.app.vault.process = () => Promise.reject(new Error('EROFS: read-only file system'));
-    expect(leave(v, NOTE, 'latch')).rejects.toThrow('The shed could not be saved: EROFS');
+    await expect(leave(v, NOTE, 'latch')).rejects.toThrow('The shed could not be saved: EROFS');
   });
 });
 
