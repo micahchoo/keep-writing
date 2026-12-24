@@ -115,6 +115,7 @@ function open(notes: Record<string, string>, model: Model = OFF, hooks: VaultHoo
       return true;
     },
     notice: (message) => surface.notices.push(message),
+    leave: async () => {},
     settle: async () => {
       await surface.unsaved?.();
       surface.unsaved = null;

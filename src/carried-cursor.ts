@@ -13,10 +13,11 @@
 // cursor stays with the words it was with. Only the owner's own typing,
 // deleting and moving are left alone.
 
-import { EditorSelection } from '@codemirror/state';
-import type { EditorState, Transaction } from '@codemirror/state';
+import { EditorSelection, EditorState, Transaction } from '@codemirror/state';
+import type { Text } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
-import { hunksOf } from './note-write';
+import { RECORD } from './graduation-record';
+import { hunksOf, isWholeNow } from './note-write';
 
 /** An id as the plugin writes it (refs.ts#newBlockId), at the end of a line. */
 const OWN_ID = /\s\^[a-z0-9]{6}$/;
@@ -90,3 +91,22 @@ export const carryCursor = EditorView.updateListener.of(({ view, transactions })
   const right = carriedCursor(tr);
   if (right || !view.compositionStarted) view.dispatch({ selection: right ?? view.state.selection });
 });
+
+/** The line of the properties that says what left this note, or came back to it. */
+const RECORD_AT = new RegExp(`^${RECORD}:.*(?:\\n[ \\t]+.*)*`, 'm');
+
+/**
+ * A graduation, and its way back, change several notes. An undo in one of them
+ * would put the words back while the Piece has them too, or take them out of
+ * the only note that has them. So they are no step in the history: undo goes on
+ * to what was typed before. The way back is the command.
+ */
+export function isWhole(tr: Transaction): boolean {
+  if (!tr.docChanged) return false;
+  if (isWholeNow()) return true;
+  if (!tr.isUserEvent('set')) return false;
+  const recordIn = (doc: Text): string | undefined => RECORD_AT.exec(doc.toString())?.[0];
+  return recordIn(tr.startState.doc) !== recordIn(tr.newDoc);
+}
+
+export const notUndone = EditorState.transactionExtender.of((tr) => (isWhole(tr) ? { annotations: Transaction.addToHistory.of(false) } : null));

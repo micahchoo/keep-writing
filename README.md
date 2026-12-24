@@ -19,7 +19,7 @@ A blank page stops you; a question doesn't. keep-writing puts one into your dail
 - **Follows up, when you ask.** Mark an answer done and the model reads it, then offers the next question. Run it again next week and it writes fresh ones.
 - **Opens where you stopped.** Leave a place to return to, with one press or in your own words, in any note. The next time you open today's note it offers that place: go there, later, or drop it. Works without AI.
 - **Links every answer** to the question that caused it, which is what stops a question coming back once you have answered it.
-- **Grows pieces out of days.** A question and its follow-ups can leave the daily note and become a piece of its own, with every link following the words.
+- **Grows pieces out of days.** A question and its follow-ups can leave the daily note and become a piece of its own, with every link following the words. Changed your mind, today or next year? Take it back: the words return to their place under their questions, with all that you wrote in the piece since.
 - **Never writes your prose.** It adds frontmatter, a block id on your answer, and the question itself, with the words it asks about quoted under it. The only other writes are ones you start: a question you typed, added to `Bank/Custom.md`, and ids the bank check adds to bank lines. No sentence of yours is ever edited or reworded.
 
 ## Getting started
@@ -63,6 +63,7 @@ On the editor's right-click menu under **keep-writing**, and in the command pale
 | **Choose question banks to install** | Choose which banks to add. Existing notes keep your edits. |
 | **Check and repair the question banks** | Gives an id to bank lines that have none, so they can be asked, and lists what it cannot fix by itself. |
 | **Graduate threads to pieces** | In a daily note, turns a question and its follow-ups into a piece of writing of its own: your words moved as written, the questions as headings. |
+| **Take back a graduation** | In the piece or in its daily note. Puts the words back under their questions, points links to those paragraphs back, and puts the piece in the trash. When you wrote on since, it first shows what it will do. |
 
 ![Graduating a daily note's thread: "Graduate threads to pieces" from the right-click menu; a form with three lines on what the thread is about, a title typed in, and suggested headings filled in; then the new piece, with its title, date, headings and the answers as they were written.](https://raw.githubusercontent.com/micahchoo/keep-writing/main/docs/img/graduate.gif)
 

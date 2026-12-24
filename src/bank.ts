@@ -371,8 +371,8 @@ export async function drawMany(ctx: DrawContext, target: TFile | null, count: nu
     while (block) {
       take(jars.paragraphs, block);
       const paragraph = await readBlock(ctx.app, ctx.sittingsFolder, block, reads);
-      // Its virtual key is known only now: an answered one is put back like Furniture.
-      if (paragraph && drawable(paragraph.key)) { drawn.push({ source: paragraph }); break; }
+      // Its virtual key is known only now: an answered one is put back like Furniture, also when it got an id since.
+      if (paragraph && drawable(paragraph.key) && drawable(`${paragraph.file.path}#^${virtualId(paragraph.text)}`)) { drawn.push({ source: paragraph }); break; }
       block = pickOne(jars.paragraphs, random);
     }
   }

@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { drawMany, fillJars } from '../src/bank';
 import type { DrawContext } from '../src/bank';
+import { virtualId } from '../src/refs';
 import { fakeVault } from './fake-vault';
 
 // The draw reads the vault when the owner asks, and at no other time. There
@@ -29,6 +30,17 @@ describe('a draw reads only what it chose', () => {
     const chosen = drawn.map((d) => d.source.kind === 'paragraph' ? d.source.file.path : '');
     expect(reads.filter((p) => p.startsWith('Pieces/')).sort()).toEqual(chosen.sort());
   });
+});
+
+// Graduating gives an id to an answer that has none (2026-12-23). A paragraph that was answered by the sum of its words is the same paragraph with an id.
+test('an answered paragraph is not drawn again because it got a block id', async () => {
+  const v = fakeVault({
+    'Bank/q.md': '---\nkind: bank\n---\n- a question? #register/value ^b1\n',
+    'Pieces/one.md': `${prose(1)} ^newid1\n`,
+    'Sittings/2026-05-04.md': `---\nanswers:\n  - "[[Pieces/one#^${virtualId(prose(1))}]]"\n---\n`,
+  });
+  const { drawn } = await drawMany(ctx(v.app, { bankShare: 0 }), null, 2);
+  expect(drawn.map((d) => d.source.key)).toEqual(['Bank/q.md#^b1']);
 });
 
 describe('Furniture the draw lands on', () => {

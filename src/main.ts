@@ -13,7 +13,7 @@ import { MarkdownView, Notice, Platform, Plugin, TFile } from 'obsidian';
 import type { App, Menu, WorkspaceLeaf } from 'obsidian';
 import { CUSTOM_BANK } from './bank';
 import type { Drawn } from './bank';
-import { carryCursor } from './carried-cursor';
+import { carryCursor, notUndone } from './carried-cursor';
 import { pickAnswer, sameAnswer } from './asks';
 import type { FindLine, PickedAnswer } from './asks';
 import { Interview, REVISIT_FALLBACK, emptyDrawLine, jarsLine } from './interview';
@@ -24,13 +24,16 @@ import { BankInstallModal, offerBankUpdate } from './bank-modals';
 import { normalizeBankWeights } from './bank-mix';
 import { INVITATION_WHERE, LENS_VERSION, MAX_STANCE_WORDS, REVISIT_WHERE, readLens, upgradeLens } from './lens';
 import { GraduateModal } from './graduate-modal';
+import { canTakeBack, nameOf } from './take-back';
+import type { Graduate } from './take-back';
+import { agreeToTakeBack, sayGraduated } from './take-back-modal';
 import { AskOwnModal, choose } from './modals';
 import { doctorLine, runDoctor, skippedLines } from './doctor';
 import type { Finding } from './doctor';
 import type { Choice } from './modals';
 import { sittingName } from './paragraphs';
 import type { Paragraph } from './paragraphs';
-import { openView, saveView } from './note-write';
+import { openView, saveEditors } from './note-write';
 import { RETURN_TO, cursorAt, spotAt } from './place';
 import type { Cursor, Found } from './place';
 import { LeaveModal, PlaceModal, PlaceNotice, Typing, isTodaysNote } from './place-offer';
@@ -59,6 +62,7 @@ const INSTALL = 'Choose question banks to install';
 const SET_UP = 'Set up keep-writing';
 const UPDATE = 'Add new questions to installed banks';
 const GRADUATE = 'Graduate threads to pieces';
+const TAKE_BACK = 'Take back a graduation';
 const DOCTOR = 'Check and repair the question banks';
 
 /**
@@ -160,9 +164,10 @@ export default class KeepWritingPlugin extends Plugin {
       placeCursor: (file, find) => placeCursor(this.app, file, find),
       notice: (message) => this.say(message),
       settle: (file) => settle(this.app, file),
+      leave: (from, to) => this.leaveNote(from, to),
     });
 
-    this.registerEditorExtension(carryCursor);
+    this.registerEditorExtension([carryCursor, notUndone]);
 
     // A Sitting nobody has written in yet is a blank page, and the blank page
     // is the failure mode the owner named. Whoever makes the note — this
@@ -238,6 +243,7 @@ export default class KeepWritingPlugin extends Plugin {
       callback: () => this.run(() => offerBankUpdate(this.app, this.settings.bankFolder, STARTER_BANK, { quiet: false })),
     });
     this.addCommand({ id: 'graduate-threads', name: GRADUATE, callback: () => this.run(() => this.graduateThreads()) });
+    this.addCommand({ id: 'take-back-graduation', name: TAKE_BACK, icon: 'undo-2', callback: () => this.run(() => this.takeBackGraduation()) });
     this.addCommand({ id: 'bank-doctor', name: DOCTOR, callback: () => this.run(() => this.doctor()) });
     this.addCommand({
       id: 'ask-about-selection',
@@ -272,6 +278,7 @@ export default class KeepWritingPlugin extends Plugin {
           );
           actions.push({ title: GRADUATE, icon: 'sprout', run: () => this.run(() => this.graduateThreads()) });
         }
+        if (file && canTakeBack(this.app, file)) actions.push({ title: TAKE_BACK, icon: 'undo-2', run: () => this.run(() => this.takeBackGraduation()) });
         actions.push(
           { title: LEAVE, icon: 'bookmark', run: () => this.run(() => this.leavePlace(view, at)) },
           { title: LEAVE_WORDS, icon: 'bookmark-plus', run: () => this.leavePlaceInWords(view, at) },
@@ -756,12 +763,76 @@ export default class KeepWritingPlugin extends Plugin {
       summarize: (thread) => this.interview.summarize(snapshot, thread),
       suggestHeadings: (thread) => this.interview.suggestHeadings(snapshot, thread),
       graduate: async (choices) => {
-        const made = await this.interview.graduate(sitting, snapshot, choices);
-        new Notice(`Graduated to ${made.map((f) => f.basename).join(', ')}.`);
-        const first = made[0];
+        const { pieces, canGoBack, unlinked } = await this.interview.graduate(sitting, snapshot, choices);
+        const failed = unlinked.length ? ` Links in ${unlinked.join(', ')} could not be saved, and still name the daily note.` : '';
+        const stays = pieces.filter((p) => !canGoBack.includes(p)).map((p) => p.basename).join(', ');
+        const never = stays && ` No answer in ${stays} can carry a block id, so that cannot be taken back.`;
+        sayGraduated(`Graduated to ${pieces.map((f) => f.basename).join(', ')}.${failed}${never}`, canGoBack.length === 0 ? null : () => this.run(async () => {
+          const made = new Set(canGoBack.map((p) => p.path));
+          for (const g of await this.interview.graduatesOf(sitting)) if (g.piece && made.has(g.piece.path)) await this.takeBack(g);
+        }));
+        const first = pieces[0];
         if (first) await this.app.workspace.getLeaf(false).openFile(first);
       },
     }).open();
+  }
+
+  /** Take back a graduation from the note the owner is in: a piece, or the daily note it came from. */
+  private async takeBackGraduation(): Promise<void> {
+    if (this.takingBack) return;
+    const active = this.app.workspace.getActiveFile();
+    if (!active || active.extension !== 'md') throw new Refused('Open a piece, or the daily note it came from.');
+    // A property that is being typed is part of the note only when its field is left. The properties are written anew, and it was gone (2026-12-23).
+    const field = activeDocument.activeElement;
+    if (field?.instanceOf(HTMLElement) && field.closest('.metadata-container')) field.blur();
+    await settle(this.app, active);
+    const found = await this.interview.graduatesOf(active);
+    if (this.unloaded || this.takingBack) return;
+    const [only] = found;
+    if (only && found.length === 1) {
+      await this.takeBack(only);
+      return;
+    }
+    const rows: Choice<Graduate>[] = found.map((g) => ({ value: g, title: g.title, note: `${nameOf(g)} → ${g.daily.basename}` }));
+    choose(this.app, rows, 'Which piece goes back?', (g) => this.run(() => this.takeBack(g)));
+  }
+
+  /** One at a time: a second press while the first is under way, or asking, is the same press. */
+  private takingBack = false;
+
+  private async takeBack(graduate: Graduate): Promise<void> {
+    if (this.takingBack) return;
+    this.takingBack = true;
+    try {
+      const wasInPiece = this.app.workspace.getActiveFile()?.path === graduate.piece?.path;
+      const done = await this.interview.takeBack(graduate, (plan) => agreeToTakeBack(this.app, plan));
+      if (!done || this.unloaded) return;
+      this.say(done.said);
+      // Someone writing in the daily note keeps their cursor.
+      if (!wasInPiece) return;
+      await this.showForWriting(graduate.daily);
+      await moveCursor(this.app, graduate.daily, (text) => cursorAt(text, done.first) ?? cursorAt(text, NOWHERE));
+    } finally {
+      this.takingBack = false;
+    }
+  }
+
+  /** Each pane that shows `from` saves it first. One of them shows `to`, unless another pane does; the rest close. */
+  private async leaveNote(from: TFile, to: TFile): Promise<void> {
+    const { workspace } = this.app;
+    const shows = (leaf: WorkspaceLeaf, file: TFile): boolean => leaf.getViewState().state?.file === file.path;
+    await saveEditors(this.app, from);
+    const active = workspace.getActiveViewOfType(MarkdownView)?.leaf;
+    const leaves = workspace.getLeavesOfType('markdown').filter((leaf) => shows(leaf, from)).sort((a, b) => Number(b === active) - Number(a === active));
+    let shown = workspace.getLeavesOfType('markdown').some((leaf) => shows(leaf, to));
+    // At its end: a key pressed now, on its way to `from`, must not go into the properties at the top.
+    const other = openView(this.app, to);
+    if (other?.getMode() === 'source' && active && shows(active, from)) other.editor.setCursor(other.editor.lastLine());
+    for (const leaf of leaves) {
+      if (shown) leaf.detach();
+      else await leaf.openFile(to, { eState: { line: (await this.app.vault.cachedRead(to)).split('\n').length - 1 } });
+      shown = true;
+    }
   }
 
   /**
@@ -992,7 +1063,7 @@ async function settle(app: App, file: TFile): Promise<void> {
   const ref = metadataCache.on('changed', (f) => { if (f.path === file.path) done(); });
   const timer = window.setTimeout(done, SETTLE_MS);
   try {
-    await saveView(view, file);
+    await saveEditors(app, file);
     await indexed;
   } finally {
     window.clearTimeout(timer);

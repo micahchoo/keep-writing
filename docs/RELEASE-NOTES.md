@@ -1,3 +1,51 @@
+# 0.11.0
+
+- **Take back a graduation** puts the words of a piece back into the daily note, each answer under its question and in its old place. Links to these paragraphs point to the daily note again, and the piece goes to the trash. Run it in the piece or in the daily note, from the command palette or the right-click menu. The message after you graduate also has the button, for 15 seconds.
+- Graduating now adds a block id (` ^a1b2c3`) to each answer that has none, so that the way back can find it. The id stays behind the answer when you take the graduation back. It does not mean that the answer is finished.
+- When you wrote nothing since, all your words and links are back where they were. What can differ is such a block id, and one empty line, see the limits.
+- When you wrote on since, in the piece or in the daily note, all of it is kept. You first see a list of what will happen, with how much was written since and its first words, and you can leave it.
+- There is no time limit. It works after a restart and on another device, because what it needs is in the daily note itself, in one new property: `graduated-asks`. You see this property as one long line. Leave it as it is.
+- Only what left the daily note goes back, with what you wrote under the same question. An opening, a section of your own, a heading that you rewrote and a property that you added stay in the piece, and then the piece stays too. This is also so when you merged the piece into another note: that note keeps its own words.
+- A note is put in the trash only when the daily note names it as the piece and it holds a block id that left with the piece. A name, a title, a heading or the same words are not enough.
+- A heading of a lower level (`###`) in an answer, with the words below it, now belongs to the answer: it leaves when you graduate, and it comes back. Until now, graduating left these words behind in the daily note. A heading in the daily note that ended an answer before, because it is of a lower level than its section, now goes along too.
+- An answer with code in a list or a quote, a `#` line in a code block, a comment, a formula or HTML now leaves and comes back as a whole. Until now a `#` line in a code block ended the answer, and a new question could be put into the code.
+- Links to a table, a list or a quote whose block id is on its own line now follow when you graduate. Until now they did not.
+- When an answer begins a code block and does not end it, it does not graduate with another question below it, and the message says so. In the piece, the next question would be a part of the code.
+- When a graduation is stopped halfway, by a full disk or because the app was ended, you can now go on with the same title, or delete the piece that is left. Until now the title was then taken, and an unfinished piece could stay without a word about it.
+- When a graduation fails, no piece is put in the trash any more. A sync tool could have been writing in it.
+- Repaired: **Leave a place** in an open note with Windows line endings, while you typed, could double the whole note or scatter letters. When keep-writing writes in such a note while it is open, the note now gets plain line endings. Obsidian does the same when you type a letter in it.
+- Repaired: when a note was open in two panes and you typed in one while an act ran in the other, the typed letters could stand in the note twice. This was so since 0.10.0.
+- When a link in another note cannot be saved, the others are still changed, and the message names that note.
+- Undo (Ctrl+Z) no longer takes back one half of a graduation. Until now it put the words back into the daily note while the piece had them too.
+- When you graduate, the other properties of the daily note keep their comments and quotes.
+
+Known limits:
+
+- A graduation made with 0.10.0 or earlier cannot be taken back with this command. Those versions did not keep the questions.
+- If you deleted the piece, put it back from the trash first.
+- A link to the whole piece, such as `[[The river]]`, to a heading in it, or to a block id that it does not have, is not changed. The plugin cannot know what you meant by it. The list says how many there are, and in which notes.
+- An unfinished answer that went out and came back has a block id. When you later finish another question of the same daily note that comes from the same place in your bank or notes, the first answer counts as finished too.
+- When it is not certain which words in the piece answer a question, nothing is changed, and the message names the question. This is also so when Obsidian and the plugin do not find the same headings in the piece.
+- A piece can be taken back only by its block ids. When you deleted all of them, nothing is changed, and the message says how to move the words back by hand. This is also so for a piece in which no answer can carry a block id, for example only a table or only code.
+- When you renamed or moved a piece outside Obsidian, undo that first. When you merged a piece into its own daily note, its words stand there already, and nothing is changed.
+- When you took a question's heading out of the piece, or renamed the headings, and it is then not certain which words answer which question, nothing is changed. Put the heading back above its words, then try again.
+- When you renamed a note that is linked in a question, Obsidian changes the link in the piece, but not in the kept question. The question comes back with the old link, which then finds nothing, and the piece stays with the new heading.
+- When you take the threads of one day back one by one, and a quote, a list or HTML stood right above a question with no empty line between, one empty line can be added there. Without it, the question would be a part of the quote while another thread is still out.
+- When a sync tool made a second copy of the daily note, both say that they graduated to the piece. Nothing is changed until you delete the property `graduated-asks` in the copy.
+- When Obsidian is set to delete files permanently, the piece is left in the vault with its words, and you delete it yourself. The list says so first.
+- When you rename or move a piece, Obsidian writes the properties of the daily note again, and comments and quotes there are gone. They come back when you take the graduation back, if you changed no property in between.
+- A canvas that shows the piece is not changed. The list names it before you agree.
+- If the app is ended in the moment between the change of the daily note and the change of the links, links in other notes find nothing until you take the graduation back.
+- When a sync tool writes into the daily note in the same moment in which a graduation is taken back, a line from the sync can be lost. In tests that wrote at that moment, this happened in 21 of 375 runs with the daily note open, and in 1 of 255 with it closed. Obsidian's own renaming of a linked note lost such a line in 20 of 90 runs. A line that a sync writes into the piece in that same moment can be in the trash with the piece.
+- When a sync tool puts an older daily note back in the few milliseconds in which the piece goes to the trash, the words are only in the trash. The message says so, and what to do.
+- If the app is ended in the instant in which Obsidian writes the daily note, that note can be empty. This is so for every save in Obsidian. It happened once when the app was killed 64 times during a graduation or its way back. Obsidian's **File recovery** has the earlier text.
+- When a sync tool has written only the first part of the daily note, and the graduation is taken back at that moment, nothing is changed if the plugin had just read the whole note. If the part was there before the plugin read the note, it cannot know that more is to come.
+- After an act that was stopped halfway, a link can come back with the full path of the daily note where it had only the name.
+
+Tested in phone emulation. Not tested with a real phone or a real sync service.
+
+Requires Obsidian 1.13.0 or later.
+
 # 0.10.0
 
 - **Leave a place to return to** keeps where you stopped, with one press, in any note. **Leave a place, in your own words** lets you say what you want to come back to. Both are in the command palette and the right-click menu, and can go in the phone toolbar. No model is called and nothing has to be set up.

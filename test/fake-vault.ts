@@ -13,6 +13,8 @@
 // on both ends" — could not be reached by a test at all.
 
 import type { App, TFile } from 'obsidian';
+import { parse } from 'yaml';
+import { markdownLines } from '../src/markdown-lines';
 
 type Pos = { start: { line: number; col: number; offset: number }; end: { line: number; col: number; offset: number } };
 const pos = (start: number, end: number): Pos => ({
@@ -39,6 +41,7 @@ function parseFrontmatter(lines: string[]): { frontmatter: Record<string, unknow
     key = kv[1] as string;
     const raw = (kv[2] as string).trim();
     if (raw === '') fm[key] = [];
+    else if (raw.startsWith('{')) fm[key] = parse(raw);
     else if (raw.startsWith('[') && raw.endsWith(']')) fm[key] = raw.slice(1, -1).split(',').map((v) => unquote(v.trim()));
     else fm[key] = unquote(raw);
   }
@@ -79,7 +82,8 @@ function writeFrontmatter(markdown: string, fm: Record<string, unknown>): string
   return [...head, ...body].join('\n');
 }
 
-function cacheOf(markdown: string) {
+function cacheOf(text: string) {
+  const markdown = text.replace(/\r\n/g, '\n');
   const lines = markdown.split('\n');
   const { frontmatter, end } = parseFrontmatter(lines);
   const sections: { type: string; id?: string; position: Pos }[] = [];
@@ -89,7 +93,20 @@ function cacheOf(markdown: string) {
   const tags: { tag: string; position: Pos }[] = [];
   const frontmatterLinks: { key: string; link: string; original: string; displayText?: string }[] = [];
 
+  // A link deep in a property is one too, under the names that lead to it (seen in 1.13.3).
+  const nested = (key: string, value: unknown): void => {
+    if (typeof value === 'string') {
+      const m = /^\[\[([^\]|]+)(?:\|([^\]]*))?\]\]$/.exec(value);
+      if (m?.[1]) frontmatterLinks.push({ key, link: m[1], original: value, displayText: m[2] ?? m[1] });
+    } else if (value && typeof value === 'object') {
+      for (const [k, v] of Object.entries(value)) nested(`${key}.${k}`, v);
+    }
+  };
   for (const [key, value] of Object.entries(frontmatter)) {
+    if (value && typeof value === 'object' && !Array.isArray(value)) {
+      nested(key, value);
+      continue;
+    }
     const values = Array.isArray(value) ? value.map(String) : [String(value)];
     values.forEach((v, i) => {
       const m = /^\[\[([^\]|]+)(?:\|([^\]]*))?\]\]$/.exec(v);
@@ -101,6 +118,10 @@ function cacheOf(markdown: string) {
   }
 
   if (end >= 0) sections.push({ type: 'yaml', position: pos(0, end) });
+  // The plugin's own reader: that it reads as Obsidian does is tested in the lab.
+  markdownLines(lines.slice(end + 1).join('\n')).forEach(({ line, level }, n) => {
+    if (level) headings.push({ heading: line.replace(/^\s*#{1,6}(?=\s|$)/, '').trim(), level, position: pos(end + 1 + n, end + 1 + n) });
+  });
   let i = end + 1;
   while (i < lines.length) {
     if ((lines[i] as string).trim() === '') {
@@ -108,15 +129,13 @@ function cacheOf(markdown: string) {
       continue;
     }
     const start = i;
-    while (i + 1 < lines.length && (lines[i + 1] as string).trim() !== '') i++;
+    // A heading ends a block, and is one.
+    const isHeading = (line: string): boolean => /^#{1,6}\s/.test(line);
+    while (i + 1 < lines.length && (lines[i + 1] as string).trim() !== '' && !isHeading(lines[i] as string) && !isHeading(lines[i + 1] as string)) i++;
     const chunk = lines.slice(start, i + 1);
     const first = chunk[0] as string;
-    const type = /^#{1,6}\s/.test(first) ? 'heading' : /^\s*[-*+]\s/.test(first) ? 'list' : first.startsWith('>') ? 'blockquote' : first.startsWith('```') ? 'code' : 'paragraph';
+    const type = /^#{1,6}\s/.test(first) ? 'heading' : /^\s*[-*+]\s/.test(first) ? 'list' : first.startsWith('>') ? 'blockquote' : /^(?:```|~~~)/.test(first) ? 'code' : /^\|?\s*:?-+:?\s*(?:\||$)/.test(chunk[1] ?? '') && first.includes('|') ? 'table' : /^%%/.test(first) ? 'comment' : 'paragraph';
     const section: { type: string; id?: string; position: Pos } = { type, position: pos(start, i) };
-    if (type === 'heading') {
-      const h = /^(#{1,6})\s+(.*)$/.exec(first) as RegExpExecArray;
-      headings.push({ heading: (h[2] as string).trim(), level: (h[1] as string).length, position: pos(start, start) });
-    }
     if (type === 'list') {
       chunk.forEach((line, j) => {
         const item: { id?: string; parent: number; position: Pos } = { parent: -start, position: pos(start + j, start + j) };
@@ -159,6 +178,10 @@ export interface FakeVault {
   frontmatter(path: string): Record<string, unknown>;
   /** Every write, in order: a block id, a frontmatter property, or a new note. */
   writes: { path: string; text: string }[];
+  /** What went to the trash, in order. */
+  trash: string[];
+  /** Every note there is. */
+  notes(): Record<string, string>;
 }
 
 /** Hooks for tests that need to control WHEN a read lands, not just what it returns. */
@@ -183,6 +206,7 @@ export function fakeVault(notes: Record<string, string>, hooks: VaultHooks = {})
     if (slash > 0) folders.add(path.slice(0, slash));
   }
   const writes: { path: string; text: string }[] = [];
+  const trash: string[] = [];
   const record = (path: string, text: string) => {
     bodies.set(path, text);
     writes.push({ path, text });
@@ -195,7 +219,14 @@ export function fakeVault(notes: Record<string, string>, hooks: VaultHooks = {})
     workspace: { getActiveViewOfType: () => null, getLeavesOfType: () => [] },
     vault: {
       // Nothing outside the app writes here, so the disk is what the app knows.
-      adapter: { stat: async () => ({ type: 'file', ctime: 0, mtime: 0, size: 0 }) },
+      adapter: {
+        stat: async () => ({ type: 'file', ctime: 0, mtime: 0, size: 0 }),
+        exists: async (path: string) => bodies.has(path),
+        read: async (path: string) => bodies.get(path) ?? '',
+      },
+      // Obsidian's own trash or the system's: a deleted note can be put back.
+      getConfig: () => undefined,
+      getFiles: () => files,
       getMarkdownFiles: () => files,
       cachedRead: async (f: TFile) => {
         await hooks.beforeRead?.(f.path);
@@ -242,6 +273,23 @@ export function fakeVault(notes: Record<string, string>, hooks: VaultHooks = {})
         byPath.delete(f.path);
         const at = files.findIndex((x) => x.path === f.path);
         if (at >= 0) files.splice(at, 1);
+        trash.push(f.path);
+      },
+      // A rename changes the links in every note, in properties too, to the full new path.
+      renameFile: async (f: TFile, path: string) => {
+        const from = f.path;
+        const links = (link: string): boolean => resolve(link)?.path === from;
+        const now = path.replace(/\.md$/, '');
+        const to = (text: string): string => text.replace(/(\[\[)([^\]|#\n]+)/g, (whole, open: string, link: string) => (links(link) ? open + now : whole));
+        // In a property that holds an object, only a value that is a link and nothing else.
+        const line = (l: string): string => (/^[\w-]+: \{/.test(l) ? l.replace(/(^|[^\\])("\[\[[^"\]]+\]\]")/g, (_, before: string, value: string) => before + to(value)) : to(l));
+        const changed = [...bodies].map(([p, text]): [string, string] => [p, text.split('\n').map(line).join('\n')]);
+        for (const [p, text] of changed) bodies.set(p, text);
+        bodies.set(path, bodies.get(from) ?? '');
+        bodies.delete(from);
+        byPath.delete(from);
+        Object.assign(f, { path, basename: path.replace(/^.*\//, '').replace(/\.md$/, '') });
+        byPath.set(path, f);
       },
     },
     metadataCache: {
@@ -267,8 +315,10 @@ export function fakeVault(notes: Record<string, string>, hooks: VaultHooks = {})
     app,
     file: (path) => byPath.get(path) as TFile,
     text: (path) => bodies.get(path) ?? '',
-    frontmatter: (path) => parseFrontmatter((bodies.get(path) ?? '').split('\n')).frontmatter,
+    frontmatter: (path) => parseFrontmatter((bodies.get(path) ?? '').replace(/\r\n/g, '\n').split('\n')).frontmatter,
     writes,
+    trash,
+    notes: () => Object.fromEntries([...bodies].sort(([a], [b]) => a.localeCompare(b))),
   };
 }
 

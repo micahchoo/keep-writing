@@ -106,7 +106,7 @@ describe('a thread becomes a Piece', () => {
     expect(left).not.toContain('People who stay');
     expect(left).toContain('I said yes to the dinner. ^a2');
     expect(left).toContain('## Closing');
-    expect(v.frontmatter(SITTING)).toEqual({ answers: ['[[Bank/q#^b2]]'], graduated: ['[[Pieces/The river]]'] });
+    expect(v.frontmatter(SITTING)).toEqual({ answers: ['[[Bank/q#^b2]]'], graduated: ['[[Pieces/The river]]'], 'graduated-asks': expect.any(Object) });
   });
 
   test('a heading the owner chose replaces its question; a blank one keeps the question', async () => {

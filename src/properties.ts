@@ -77,8 +77,11 @@ export function appendToProperty(text: string, key: string, item: string): strin
   return withProperty(text, key, [...listOf(readProperties(text)[key]), item]);
 }
 
+/** What a property of ours can hold. */
+export type PropertyValue = unknown[] | string | object;
+
 /** Pure: the note with one property set, or taken away when `value` is undefined. */
-export function withProperty(text: string, key: string, value: unknown[] | string | undefined): string {
+export function withProperty(text: string, key: string, value: PropertyValue | undefined): string {
   const before = readProperties(text);
   if (same(before[key], value)) return text;
   const parts = partsOf(text);
@@ -100,17 +103,19 @@ const sameProperties = (a: Record<string, unknown> | null, b: Record<string, unk
   !!a && Object.keys(a).length === Object.keys(b).length && Object.keys(b).every((k) => Object.hasOwn(a, k) && same(a[k], b[k]));
 
 /** JSON is YAML, and a quoted string is never read as anything else. A date or an id needs no quotes, and tools that read notes expect a date without them. */
-const scalar = (v: unknown): string => (typeof v === 'string' && /^(?:\d{4}-\d{2}-\d{2}|[a-z]+-\d+)$/.test(v) ? v : JSON.stringify(v));
+const scalar = (v: unknown): string => (typeof v === 'string' && /^(?:\d{4}-\d{2}-\d{2}|[a-z]+-\d+)$/.test(v) ? v : json(v));
+/** Line ends that JSON leaves as they are and YAML or an editor does not. */
+const json = (v: unknown): string => JSON.stringify(v).replace(/[\u007f-\u009f\u2028\u2029\ufeff]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
 const items = (value: unknown[], indent: string, eol: string): string => value.map((v) => `${indent}- ${scalar(v)}${eol}`).join('');
 
-function written(key: string, value: unknown[] | string | undefined, eol: string): string {
+function written(key: string, value: PropertyValue | undefined, eol: string): string {
   if (value === undefined) return '';
-  if (typeof value === 'string') return `${key}: ${scalar(value)}${eol}`;
+  if (!Array.isArray(value)) return `${key}: ${scalar(value)}${eol}`;
   return value.length ? `${key}:${eol}${items(value, '  ', eol)}` : `${key}: []${eol}`;
 }
 
 /** Every way to write the change, the one that keeps most of the person's text first. */
-function* splices({ yaml, eol }: Parts, key: string, old: unknown, value: unknown[] | string | undefined): Generator<string> {
+function* splices({ yaml, eol }: Parts, key: string, old: unknown, value: PropertyValue | undefined): Generator<string> {
   const lines = yaml.match(/[^\n]*\n/g) ?? [];
   const named = new RegExp(`^(?:${key}|"${key}"|'${key}')[ \\t]*:(?=\\s)`);
   const from = lines.findIndex((l) => named.test(l));
@@ -134,7 +139,7 @@ function* splices({ yaml, eol }: Parts, key: string, old: unknown, value: unknow
     // One more line under the list, or under a name with nothing after it.
     yield above + own + items(more, indent, eol) + below;
     // `[a, b]`: before the bracket that closes it.
-    const inline = more.map((v) => JSON.stringify(v)).join(', ');
+    const inline = more.map(json).join(', ');
     for (let at = own.lastIndexOf(']'); at >= 0; at = at > 0 ? own.lastIndexOf(']', at - 1) : -1) {
       const end = own.slice(0, at).trimEnd().length;
       for (const joint of had.length ? [', ', ' '] : ['']) yield above + own.slice(0, end) + joint + inline + own.slice(end) + below;
@@ -143,5 +148,30 @@ function* splices({ yaml, eol }: Parts, key: string, old: unknown, value: unknow
     const [name = ''] = named.exec(own) ?? [];
     yield above + name + eol + `  - ${own.slice(name.length).trimStart()}` + items(more, '  ', eol) + below;
   }
+  if (Array.isArray(value) && value.length > 0 && value.length < had.length) {
+    for (const less of withoutItems(own, had, value)) yield above + less + below;
+  }
   yield above + written(key, value, eol) + below;
+}
+
+/** The text of a list with some of its items taken out, and the rest, with quotes and comments, as it was. */
+function* withoutItems(own: string, had: unknown[], keep: unknown[]): Generator<string> {
+  let next = 0;
+  const goes = had.map((item) => {
+    if (next < keep.length && same(item, keep[next])) {
+      next++;
+      return false;
+    }
+    return true;
+  });
+  if (next < keep.length) return;
+  // One line for each item.
+  let nth = 0;
+  yield (own.match(/[^\n]*\n/g) ?? []).filter((line, i) => i === 0 || !/^\s*-\s/.test(line) || !goes[nth++]).join('');
+  // `[a, "b"]`: from the end, so that what comes before stays where it is.
+  const open = own.indexOf('[');
+  const parts = [...own.slice(open + 1, own.lastIndexOf(']')).matchAll(/\s*(?:"(?:[^"\\]|\\.)*"|'(?:[^']|'')*'|[^,"'][^,]*)\s*(?:,|$)/g)].map((m) => m[0]);
+  if (open < 0 || parts.length !== had.length) return;
+  const left = parts.filter((_, i) => !goes[i]).join('');
+  yield own.slice(0, open + 1) + (goes.at(-1) ? left.replace(/,\s*$/, '') : left).replace(goes[0] ? /^\s+/ : /^/, '') + own.slice(own.lastIndexOf(']'));
 }

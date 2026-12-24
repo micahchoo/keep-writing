@@ -11,7 +11,7 @@
 // Pure: markdown in, threads out. The caller says which link paths name this
 // Sitting and which sources are the Bookmark, because both need the vault.
 
-import { answerText, parseAsks } from './asks';
+import { answerText, parseAsks, wholeAsks } from './asks';
 import type { Ask } from './asks';
 import { parseRef } from './refs';
 
@@ -35,7 +35,7 @@ export function threadsOf(
   isHere: (linkPath: string) => boolean,
   leaveOut: (sourceRef: string) => boolean = () => false,
 ): Thread[] {
-  const asks = parseAsks(markdown);
+  const asks = wholeAsks(markdown);
   const parentOf = parents(markdown, asks, isHere);
   const rootOf = (i: number): number => ancestry(i, parentOf)[0] ?? i;
   const byRoot = new Map<number, Ask[]>();

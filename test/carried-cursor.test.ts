@@ -1,8 +1,8 @@
 // Where the cursor of an open editor is after Obsidian showed it a changed note.
 
 import { describe, expect, test } from 'bun:test';
-import { EditorState } from '@codemirror/state';
-import { carriedCursor } from '../src/carried-cursor';
+import { EditorState, Transaction } from '@codemirror/state';
+import { carriedCursor, notUndone } from '../src/carried-cursor';
 
 const LINK = 'answers:\n  - "[[Bank/lab#^b1]]"\n';
 const BEFORE = '---\na: 1\n---\nThe lamp fell\n\nTail.\n';
@@ -66,5 +66,19 @@ describe('what the owner does is left alone', () => {
   });
   test('properties they write themselves', () => {
     expect(shown('|', '---\na: 1\n---\n', 'input.paste')).toBe('---\na: 1\n---\n|');
+  });
+});
+
+describe('a graduation is no step for undo in one note alone', () => {
+  const inHistory = (doc: string, insert: string, userEvent: string) =>
+    EditorState.create({ doc, extensions: [notUndone] }).update({ changes: { from: 0, to: doc.length, insert }, userEvent }).annotation(Transaction.addToHistory) !== false;
+  const OUT = '---\ngraduated-asks: {"a": 1}\n---\nTwo.\n';
+  test('when Obsidian shows it from the file', () => {
+    expect(inHistory('One.\nTwo.\n', OUT, 'set')).toBe(false);
+    expect(inHistory(OUT, 'One.\nTwo.\n', 'set')).toBe(false);
+  });
+  test('but what another program wrote is, and what the owner does to the property', () => {
+    expect(inHistory(OUT, OUT.replace('Two', 'Three'), 'set')).toBe(true);
+    expect(inHistory(OUT, 'Two.\n', 'delete.selection')).toBe(true);
   });
 });

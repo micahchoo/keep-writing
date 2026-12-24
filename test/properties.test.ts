@@ -105,3 +105,22 @@ describe('one property set or taken away', () => {
     expect(withProperty(note, 'place', ['x'])).toBe(note);
   });
 });
+
+describe('items taken out of a list', () => {
+  test.each([
+    ["a:\n  - 'x' # one\n  - y\n  # about z\n  - \"z\"\n", ['x', 'z'], "a:\n  - 'x' # one\n  # about z\n  - \"z\"\n"],
+    ["a: ['x', y, \"z, w\"] # all\n", ['x', 'z, w'], "a: ['x', \"z, w\"] # all\n"],
+    ["a: ['x', y, z]\n", ['x'], "a: ['x']\n"],
+    ["a:\n- x\n- x\n- y\n", ['x', 'y'], 'a:\n- x\n- y\n'],
+  ])('%j keeps the text of the others', (yaml, keep, want) => {
+    expect(withProperty(`---\n${yaml}b: 1\n---\n`, 'a', keep)).toBe(`---\n${want}b: 1\n---\n`);
+  });
+});
+
+test('an object goes on one line and reads the same, whatever is in it', () => {
+  const value = { was: "---\na: 'x' # y\n---\n", odd: 'a\u2028b\u0085c\ufeff नदी 🌊 "q" \\ : #', list: [{ n: 0, ok: null }] };
+  const text = withProperty('---\nb: 1\n---\nx', 'r', value);
+  expect(text.split('\n')).toHaveLength(5);
+  expect(readProperties(text)['r']).toEqual(value);
+  expect(withProperty(text, 'r', undefined)).toBe('---\nb: 1\n---\nx');
+});

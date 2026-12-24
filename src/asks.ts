@@ -15,8 +15,10 @@
 // reason is data now; the Interview's Surface says it.
 
 import type { App, TFile } from 'obsidian';
-import { STARTS_A_BLOCK, ensureSourceBlockId } from './blocks';
+import { STARTS_A_BLOCK, ensureSourceBlockId, idLineOf } from './blocks';
+import type { FindAnswer } from './blocks';
 import { answeredKeys, withAnswer } from './links';
+import { markdownLines } from './markdown-lines';
 import { writeNote } from './note-write';
 import { refusalLine } from './refusal';
 import { formatRef, keyOfRef, parseRef, refOf, stripBlockDecoration } from './refs';
@@ -31,6 +33,26 @@ const FROM_LINE = /^>\s*from\s+\[\[([^\]|]+)(?:\|[^\]]*)?\]\]/i;
 const DUE_LINE = /^>\s*due:\s*(\d{4}-\d{2}-\d{2})\s*$/i;
 const HEADING = /^#{1,6}\s/;
 const ASKED_HEADING = /^#{1,6}\s+Asked\s*$/;
+
+/**
+ * Which lines are headings, so that they end an answer or a section. A line of
+ * a code block is none. Every Ask is read by itself, and a block that is not
+ * closed before the next one does not count: it is one that is being typed, and
+ * the Asks below it are still Asks.
+ */
+export function headingLines(lines: string[]): boolean[] {
+  const is = lines.map((l) => HEADING.test(l));
+  let from = 0;
+  for (let to = 1; to <= lines.length; to++) {
+    if (to < lines.length && !ASK_TITLE.test(lines[to] ?? '')) continue;
+    if (is.slice(from, to).includes(true)) {
+      const read = markdownLines(lines.slice(from, to).join('\n'));
+      read.forEach(({ verbatim, open }, i) => { if (verbatim && !open) is[from + i] = false; });
+    }
+    from = to;
+  }
+  return is;
+}
 
 export interface LineRange {
   /** First line, 0-based. */
@@ -64,6 +86,7 @@ export function parseAsks(
   isAnswered: (sourceRef: string) => boolean = () => false,
 ): Ask[] {
   const lines = markdown.split('\n');
+  const isHeading = headingLines(lines);
   const asks: Ask[] = [];
   let i = 0;
   while (i < lines.length) {
@@ -88,8 +111,7 @@ export function parseAsks(
 
     let answerEnd = end + 1;
     while (answerEnd < lines.length) {
-      const line = lines[answerEnd] ?? '';
-      if (ASK_TITLE.test(line) || HEADING.test(line)) break;
+      if (ASK_TITLE.test(lines[answerEnd] ?? '') || isHeading[answerEnd]) break;
       answerEnd++;
     }
 
@@ -107,6 +129,38 @@ export function parseAsks(
     i = answerEnd;
   }
   return asks;
+}
+
+const levelOf = (heading: string): number => heading.search(/\s/);
+
+/**
+ * Pure: the Asks, each with what stands under smaller headings in its answer. An answer ends at any heading for one who
+ * writes in it; when it leaves the note, or something is put in after it, `### On the bank` and the words below are a part
+ * of it: they stayed behind until 2026-12-23. A heading of the section's own level, or right above the next Ask, is not.
+ */
+export function wholeAsks(markdown: string): Ask[] {
+  const lines = markdown.split('\n');
+  const isHeading = headingLines(lines);
+  let seen = 0;
+  let section = 2;
+  return parseAsks(markdown).map((ask) => {
+    for (; seen < ask.callout.start; seen++) if (isHeading[seen]) section = Math.max(levelOf(lines[seen] ?? ''), 2);
+    const { start } = ask.answer;
+    let { end } = ask.answer;
+    while (end < lines.length && !ASK_TITLE.test(lines[end] ?? '') && !(isHeading[end] && levelOf(lines[end] ?? '') <= section)) end++;
+    if (ASK_TITLE.test(lines[end] ?? '')) {
+      for (let last = end; last > ask.answer.end && (isHeading[last - 1] || !lines[last - 1]?.trim());) if (isHeading[--last]) end = last;
+    }
+    seen = end;
+    return end === ask.answer.end ? ask : { ...ask, answer: { start, end }, firstParagraph: firstParagraph(lines, start, end) };
+  });
+}
+
+/** Pure: which lines are headings of the note, and not a part of an answer. */
+export function ownHeadings(markdown: string): boolean[] {
+  const is = headingLines(markdown.split('\n'));
+  for (const { answer } of wholeAsks(markdown)) is.fill(false, answer.start, answer.end);
+  return is;
 }
 
 function firstParagraph(lines: string[], from: number, to: number): LineRange | null {
@@ -246,11 +300,12 @@ export function sameAnswer(a: PickedAnswer, b: PickedAnswer): boolean {
  */
 export function headingReason(document: string, line: number): string | null {
   const lines = document.split('\n');
-  const level = (l: string | undefined): number => /^#{1,6}(?=\s)/.exec(l ?? '')?.[0].length ?? 0;
+  const isHeading = headingLines(lines);
+  const levels = lines.map((l, i) => (isHeading[i] ? l.search(/\s/) : 0));
   const above = parseAsks(document).filter((a) => a.callout.start <= line).at(-1);
   if (!above) return null;
-  const section = level(lines.slice(0, above.callout.start).filter((l) => HEADING.test(l)).at(-1)) || 2;
-  const between = lines.slice(above.answer.end, Math.max(line, above.answer.end) + 1).map(level).filter(Boolean);
+  const section = levels.slice(0, above.callout.start).filter(Boolean).at(-1) ?? 2;
+  const between = levels.slice(above.answer.end, Math.max(line, above.answer.end) + 1).filter(Boolean);
   if (between.length === 0 || between.some((l) => l <= section)) return null;
   if (!above.firstParagraph) return 'This answer starts with a heading, and a heading ends an answer. Put a line of words above it, then try again.';
   return line < above.answer.end ? null : 'A heading ends the answer, and the cursor is below one. Put the cursor above the heading, then try again.';
@@ -289,7 +344,7 @@ export interface AskOptions {
 
 /**
  * Pure: the `## Asked` section's bounds. `heading` is its line, -1 when the
- * note has no such heading; `end` is the next heading, or the end of the note.
+ * note has no such heading; `end` is the next heading that is not in an answer, or the end of the note.
  *
  * The section matters because a Sitting holds Asks OUTSIDE it: the template
  * carries the Closing move under a later heading, so every Sitting is born
@@ -297,10 +352,11 @@ export interface AskOptions {
  * section, not of the note.
  */
 function askedSection(lines: string[]): { heading: number; end: number } {
-  const heading = lines.findIndex((l) => ASKED_HEADING.test(l));
+  const isHeading = ownHeadings(lines.join('\n'));
+  const heading = lines.findIndex((l, i) => isHeading[i] && ASKED_HEADING.test(l));
   if (heading < 0) return { heading: -1, end: lines.length };
   let end = heading + 1;
-  while (end < lines.length && !HEADING.test(lines[end] ?? '')) end++;
+  while (end < lines.length && !isHeading[end]) end++;
   return { heading, end };
 }
 
@@ -419,6 +475,25 @@ export async function insertFirstAsk(
  */
 export type Marked = { kind: 'ok'; ref: Ref } | { kind: 'refused'; reason: string };
 
+/** An answer as blocks.ts looks for it: its first paragraph, and where that is in the text of the moment. */
+function answerIn(file: TFile, ask: Ask, original: string): [source: Parameters<typeof idLineOf>[1], find: FindAnswer] {
+  return [{
+    file, ref: refOf(file), text: stripBlockDecoration(original),
+    selectionSnapshot: { selected: original.trim(), block: original, anchorFirst: true },
+  }, (content) => {
+    const starts = parseAsks(content)
+      .filter((a) => a.question === ask.question && a.sourceRef === ask.sourceRef && a.firstParagraphText === original)
+      .map((a) => a.firstParagraph?.start);
+    // Asked twice and answered in the same words: only the place tells them apart.
+    return (starts.length === 1 ? starts[0] : starts.find((s) => s === ask.firstParagraph?.start)) ?? null;
+  }];
+}
+
+/** The line that would get the id if this answer were marked now, or null when it has one there, or cannot carry one. Writes nothing. */
+export async function answerIdLine(app: App, file: TFile, ask: Ask): Promise<number | null> {
+  return ask.firstParagraphText ? idLineOf(app, ...answerIn(file, ask, ask.firstParagraphText)) : null;
+}
+
 /**
  * Mark an Ask's answer done: give its first paragraph a block id and link it
  * `answers` -> source, in one write. Whatever Closing move the source calls for runs after
@@ -432,17 +507,7 @@ export async function markAnswered(app: App, file: TFile, ask: Ask): Promise<Mar
   let ref: Ref;
   try {
     if (!ask.firstParagraphText) return { kind: 'refused', reason: 'The answer changed. Put the cursor in it and try again.' };
-    const original = ask.firstParagraphText;
-    ref = await ensureSourceBlockId(app, {
-      file, ref: refOf(file), text: stripBlockDecoration(original),
-      selectionSnapshot: { selected: original.trim(), block: original, anchorFirst: true },
-    }, (content) => {
-      const starts = parseAsks(content)
-        .filter((a) => a.question === ask.question && a.sourceRef === ask.sourceRef && a.firstParagraphText === original)
-        .map((a) => a.firstParagraph?.start);
-      // Asked twice and answered in the same words: only the place tells them apart.
-      return (starts.length === 1 ? starts[0] : starts.find((s) => s === ask.firstParagraph?.start)) ?? null;
-    }, (text) => withAnswer(text, source));
+    ref = await ensureSourceBlockId(app, ...answerIn(file, ask, ask.firstParagraphText), (text) => withAnswer(text, source));
   } catch (e) {
     return { kind: 'refused', reason: refusalLine(e) };
   }

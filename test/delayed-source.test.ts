@@ -10,7 +10,7 @@ function fixture(id = '') {
   const v = fakeVault({ 'Notes/source.md': `${original}${id}\n`, 'Sittings/today.md': '## Asked\n' });
   const file = v.file('Notes/source.md');
   const notices: string[] = [];
-  const interview = new Interview({ app: v.app, settings: DEFAULT_SETTINGS, model: createModel({ ...DEFAULT_SETTINGS, enableModel: false }) }, { notice: s => notices.push(s), placeCursor: () => true, settle: async () => {} });
+  const interview = new Interview({ app: v.app, settings: DEFAULT_SETTINGS, model: createModel({ ...DEFAULT_SETTINGS, enableModel: false }) }, { notice: s => notices.push(s), placeCursor: () => true, settle: async () => {}, leave: async () => {} });
   const source = interview.selection({ file, selected: original, line: 0, document: v.text(file.path) })!;
   const accept = () => interview.acceptFrom(v.file('Sittings/today.md'), source, { question: 'What changed?' });
   return { v, file, source, notices, accept };

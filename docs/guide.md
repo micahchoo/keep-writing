@@ -212,16 +212,43 @@ A daily note holds threads: a question you drew, and the follow-ups that came fr
 2. Give each piece a title. With the model on, three lines beside the field say what you wrote about, so you have something to name it by. They are not saved.
 3. Leave **Suggest headings** off, and each question becomes its section's heading. Tick it to get a suggested heading per section, which you can keep, edit, or put back to the question.
 
-Your paragraphs move as you wrote them, block ids and all, into the folder you chose. Every link to them, in any note, is pointed at their new place. The daily note keeps the rest of the day and lists the pieces under `graduated`.
+Your paragraphs move as you wrote them, into the folder you chose. An answer without a block id gets one (` ^a1b2c3`), so that you can take the graduation back later. It does not mean that the answer is finished. A table, a quote or code cannot carry one and gets none. Every wikilink to them, in any other note, is pointed at their new place. A Markdown link, `[words](note.md#^id)`, is not. The daily note keeps the rest of the day and lists the pieces under `graduated`.
 
 A graduated piece has no `status`, so it is drawn as the piece you are writing, and questions about it name it by its title.
+
+## Take back a graduation
+
+The thread left too early, or into the wrong piece. Open the piece, or the daily note it came from, and run **Take back a graduation**. It is also in the right-click menu of both notes, and for 15 seconds in the message after you graduate.
+
+The words go back into the daily note, each answer under its question and in its old place. Links in other notes to these paragraphs point to the daily note again. The piece goes to the trash. When Obsidian is set to delete files permanently, the piece is left where it is, and you delete it yourself. If you wrote nothing since, your words and links are where they were before you graduated. The block ids that graduating added stay behind the answers.
+
+There is no time limit. What is needed to go back is one line in the properties of the daily note, `graduated-asks`: the questions, where they stood, and the properties as they were. It goes where the note goes, so you can take back a graduation next year or on another device. Do not edit that line. When you delete it, that graduation cannot be taken back any more, and your words stay in the piece.
+
+**When you wrote on since**, nothing of it is lost, and you first see a list of what will happen:
+
+- What you changed or added under a question goes back as it is now, under the same question. The list says how much that is, and shows how it begins.
+- What you wrote in the daily note stays where it is.
+- A heading of a lower level that you put in an answer goes back with it, and so do the words below. The list names it.
+- An opening, a section of your own, a heading that you rewrote and a property that you added did not leave the daily note, so they do not go there. A paragraph that you moved under a heading of your own stays with it. A line of words with `===` or `---` right under it is a heading too. The piece then stays in the vault with those, and without the words that went back.
+- When you merged the piece into another note, that note keeps its own words. When two pieces are in one note, you choose which goes back.
+- A link to a paragraph that goes back follows it. A link to the whole piece, such as `[[The river]]`, to a heading in it, or to a block id that it does not have, is not changed: it can be older than the piece, or meant for another note. The list says how many there are, and where.
+
+**It refuses, and changes nothing**, when the piece is not in the vault, when the same block id stands in both notes, when the properties of the daily note cannot be read, or when it is not certain which words answer a question. The message says which question. That is so, for example, when a code block above a question was not ended, because Obsidian then reads the question as code. It also refuses when the note has none of the block ids that left with the piece. A new note with the name of an old piece is such a note, and so is a copy without the ids. To take that piece back all the same, move the words by hand: their questions are in the property `graduated-asks` of the daily note. It also refuses when you merged the piece into its own daily note, because the words stand there already. It also refuses when two daily notes name the piece, because a sync tool made a copy. Delete the property `graduated-asks` in the copy, then try again. If you deleted the piece, put it back from the trash first. If you renamed or moved it outside Obsidian, undo that first.
+
+**When a graduation was stopped halfway**, by a full disk or a phone that ended the app, a piece can be left while the daily note still has all its words. Graduate again with the same title to go on. Or look whether all the words stand in the daily note, and delete the piece yourself. The command does not do that for you: no note says that this is the piece, and a note that only has the same words can be yours.
+
+**When taking it back was stopped halfway**, run it again in the daily note. It goes on from there.
+
+Undo (Ctrl+Z) does not take back a graduation. It would change one note and not the others.
+
+A canvas is not changed. When a canvas shows the piece, the list says so.
 
 ## What it will not do
 
 The plugin never writes a sentence into your notes that you did not type. Its entire write surface is five things:
 
-1. **Its own frontmatter properties**: `answers`, `return-to`, `graduated`, and `shipped` in a bank. Every other property, comment and quote mark stays as you typed it. If the properties at the top of the note cannot be read, nothing is written and the message says so.
-2. **A block id** appended to your answer (` ^a1b2c3`), in your daily note. No existing character changes.
+1. **Its own frontmatter properties**: `answers`, `return-to`, `graduated`, `graduated-asks`, and `shipped` in a bank. Every other property, comment and quote mark stays as you typed it. If the properties at the top of the note cannot be read, nothing is written and the message says so.
+2. **A block id** appended to your answer (` ^a1b2c3`), in your daily note when you finish an answer, or in the piece when you graduate. No existing character changes.
 3. **A `> [!ask]` callout**, at the end of the `## Asked` section, with the paragraph it asks about quoted under it.
 4. **Your own question**, as you typed it, at the end of `Bank/Custom.md` — only when you choose **New question**.
 5. **A block id on a bank line** — only when you run **Check and repair the question banks**, and never in `Bank/Custom.md`.

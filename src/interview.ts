@@ -32,7 +32,7 @@ import { runClosing } from './closing';
 import { staysWritten } from './note-write';
 import { CRAFT_LENS, FOLLOW_UP_LENS, INVITATION_LENS, STANCE, lensText } from './lens';
 import { graduate } from './graduation';
-import type { PieceChoice } from './graduation';
+import type { Graduated, PieceChoice } from './graduation';
 import type { Composed, Model, RevisitCandidate, SectionText } from './model';
 import type { Paragraph } from './paragraphs';
 import { closePlace, excerptOf, isRested, leavePlace, waitingPlace } from './place';
@@ -43,6 +43,8 @@ import type { Ref } from './refs';
 import { selectionParagraph } from './selection';
 import type { KeepWritingSettings } from './settings';
 import { ME_BASENAME, isSitting, readTarget } from './target';
+import { PieceChanged, graduatesOf, nameOf, planTakeBack, takeBack } from './take-back';
+import type { Graduate, TakeBackDone, TakeBackPlan } from './take-back';
 import { earlierInThread, threadSections, threadsOf } from './threads';
 import type { Thread } from './threads';
 
@@ -73,6 +75,8 @@ export interface InterviewSurface {
    * answer is often finished sooner than that.
    */
   settle(file: TFile): Promise<void>;
+  /** Show `to` in place of `from`, in every pane that shows `from`, and save what was typed there. */
+  leave(from: TFile, to: TFile): Promise<void>;
 }
 
 /** What a draw found, and what the jars held while it looked. */
@@ -698,6 +702,7 @@ export class Interview {
     const { sittingsFolder, bankFolder, writingFolders } = this.host.settings;
     const folders = writingFolders.filter((f) => f && f !== sittingsFolder);
     if (folders.length === 0) throw new Refused(NO_PIECE_FOLDER);
+    await this.surface.settle(sitting);
     const snapshot = await this.app.vault.read(sitting);
     const bookmarks = new Set<string>();
     for (const ask of parseAsks(snapshot)) {
@@ -721,8 +726,39 @@ export class Interview {
   }
 
   /** Make the Pieces. See graduation.ts for the order of writes and what refuses. */
-  graduate(sitting: TFile, snapshot: string, choices: PieceChoice[]): Promise<TFile[]> {
+  graduate(sitting: TFile, snapshot: string, choices: PieceChoice[]): Promise<Graduated> {
     return graduate(this.app, sitting, snapshot, choices);
+  }
+
+  /** What can be taken back from the note the owner is in. */
+  graduatesOf(active: TFile): Promise<Graduate[]> {
+    return graduatesOf(this.app, active);
+  }
+
+  /**
+   * Take one graduation back. `agree` is asked first when more than the
+   * graduation is touched, and again when the Piece was written in while they
+   * read: what they agreed to is what is done. Null when they say no. See
+   * take-back.ts for the order of writes and what refuses.
+   */
+  async takeBack(graduate: Graduate, agree: (plan: TakeBackPlan) => Promise<boolean>): Promise<TakeBackDone | null> {
+    let agreed = '';
+    for (let i = 0; i < KEEP_ATTEMPTS; i++) {
+      if (graduate.piece) await this.surface.settle(graduate.piece);
+      await this.surface.settle(graduate.daily);
+      const plan = await planTakeBack(this.app, graduate);
+      const now = plan.more.join('\n');
+      if (now && now !== agreed && !(await agree(plan))) return null;
+      agreed = now;
+      // From here nobody can type in the Piece: what they typed until now is saved, and looked at once more.
+      if (graduate.piece) await this.surface.leave(graduate.piece, graduate.daily);
+      try {
+        return await takeBack(this.app, plan);
+      } catch (e) {
+        if (!(e instanceof PieceChanged)) throw e;
+      }
+    }
+    throw new Refused(`${nameOf(graduate)} is being written by another program, so nothing was taken back. Try again in a moment.`);
   }
 
   /**

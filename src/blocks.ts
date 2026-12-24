@@ -108,6 +108,17 @@ export async function addressSource(app: App, source: Source): Promise<{ ref: Re
   return { ref: refOf(source.file, present ?? virtualId(text)), text };
 }
 
+/** The line at whose end `ensureSourceBlockId` would write an id for an answer; null when it has one, or cannot carry one. */
+export async function idLineOf(app: App, source: Source, find: FindAnswer): Promise<number | null> {
+  try {
+    const { para, present } = await locate(app, source, find);
+    return present ? null : para.end;
+  } catch (e) {
+    if (e instanceof NotAParagraph) return null;
+    throw e;
+  }
+}
+
 /**
  * Give the block a real id, appended to its last line. Only an ANSWER is
  * given one (asks.ts#markAnswered), in a Sitting the plugin keeps; a source is

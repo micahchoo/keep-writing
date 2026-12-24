@@ -5,11 +5,11 @@ import { describe, expect, test } from 'bun:test';
 import { MarkdownView } from 'obsidian';
 import type { TFile } from 'obsidian';
 import { ensureSourceBlockId } from '../src/blocks';
-import { carriedEnd, hunksOf, staysWritten, writeNote } from '../src/note-write';
+import { WHOLE, carriedEnd, hunksOf, staysWritten, writeNote } from '../src/note-write';
 import { withAnswer } from '../src/links';
 import { Refused } from '../src/refusal';
 import { refOf } from '../src/refs';
-import { fakeVault } from './fake-vault';
+import { fakeVault, mulberry32 } from './fake-vault';
 
 const A = 'Sittings/a.md';
 const link = (text: string) => withAnswer(text, { path: 'Bank/lab', blockId: 'b1' });
@@ -17,7 +17,7 @@ const link = (text: string) => withAnswer(text, { path: 'Bank/lab', blockId: 'b1
 /** A note open in an editor that is `typed` ahead of the disk. The cursor is an offset, and stays before what is put in at it. */
 function open(disk: string, shown = disk.replace(/\r\n/g, '\n'), cursor = shown.length) {
   const v = fakeVault({ [A]: disk });
-  const state = { text: shown, cursor, saves: 0, fails: false, outside: null as string | null };
+  const state = { text: shown, cursor, saves: 0, fails: false, outside: null as string | null, form: shown };
   const file = v.file(A);
   const editor = {
     getValue: () => state.text,
@@ -25,15 +25,17 @@ function open(disk: string, shown = disk.replace(/\r\n/g, '\n'), cursor = shown.
     setCursor: (at: number) => { state.cursor = at; },
     offsetToPos: (n: number) => n,
     posToOffset: (n: number) => n,
-    transaction: ({ changes }: { changes: { from: number; to: number; text: string }[] }) => {
+    transaction: ({ changes }: { changes: { from: number; to: number; text: string }[] }, event?: string) => {
       for (const c of [...changes].reverse()) {
         if (state.cursor > c.to || (state.cursor === c.to && c.to > c.from)) state.cursor += c.text.length - (c.to - c.from);
         state.text = state.text.slice(0, c.from) + c.text + state.text.slice(c.to);
       }
+      // Obsidian does not tell its own view of a change named `set`: the form that shows the properties stays as it was.
+      if (event !== 'set') state.form = state.text;
     },
   };
   const view = Object.assign(new (MarkdownView as unknown as new () => MarkdownView)(), {
-    file, editor, getMode: () => 'source', getViewData: () => state.text,
+    file, editor, getMode: () => 'source', getViewData: () => state.text, setViewData: (text: string) => { state.form = text; },
     save: async () => {
       state.saves++;
       if (state.fails) {
@@ -43,7 +45,7 @@ function open(disk: string, shown = disk.replace(/\r\n/g, '\n'), cursor = shown.
       await v.app.vault.process(file, () => state.outside ?? state.text);
     },
   });
-  Object.assign(v.app.workspace, { getActiveViewOfType: () => view });
+  Object.assign(v.app.workspace, { getActiveViewOfType: () => view, trigger: (_: string, __: TFile, text: string) => view.setViewData(text, false) });
   const type = (words: string) => {
     state.text = state.text.slice(0, state.cursor) + words + state.text.slice(state.cursor);
     state.cursor += words.length;
@@ -124,12 +126,21 @@ describe('an id and a link in one write', () => {
     expect(o.state.saves).toBe(0);
     expect(o.state.text).toBe('The lamp.\n');
   });
-  test('Windows line endings stay', async () => {
+  test('Windows line endings: Obsidian never merges the file into the editor, so what is typed meanwhile stands once', async () => {
     const o = open('The lamp.\r\n\r\nMore.\r\n');
+    const { process } = o.v.app.vault;
+    o.v.app.vault.process = async (file, change) => {
+      const text = await process.call(o.v.app.vault, file, change);
+      expect(text).toBe(o.state.text);
+      return text;
+    };
     const { blockId } = await answer(o);
-    expect(o.v.text(A)).toBe(`---\r\nanswers:\r\n  - "[[Bank/lab#^b1]]"\r\n---\r\nThe lamp. ^${blockId}\r\n\r\nMore.\r\n`);
-    expect(o.v.writes).toHaveLength(1);
-    expect(o.state.saves).toBe(0);
+    expect(o.v.text(A)).toBe(`---\nanswers:\n  - "[[Bank/lab#^b1]]"\n---\nThe lamp. ^${blockId}\n\nMore.\n`);
+  });
+  test('Windows line endings in a note that is not open stay', async () => {
+    const v = fakeVault({ [A]: 'The lamp.\r\n' });
+    await writeNote(v.app, v.file(A), link);
+    expect(v.text(A)).toBe('---\r\nanswers:\r\n  - "[[Bank/lab#^b1]]"\r\n---\r\nThe lamp.\r\n');
   });
 });
 
@@ -167,4 +178,160 @@ test('put back to the old text a moment after the write: not called written', as
   expect(await check).toBe(false);
   await v.app.vault.process(v.file(A), () => 'new');
   expect(await staysWritten(v.app, v.file(A), (text) => text === 'new')).toBe(true);
+});
+
+describe('a change in several places of the body', () => {
+  const put = (text: string, hunks: ReturnType<typeof hunksOf>) => [...hunks].reverse().reduce((t, h) => t.slice(0, h.from) + h.text + t.slice(h.to), text);
+
+  test('what stands between the places is not put in anew', () => {
+    const before = 'top\n\none\n\nkept words\n\ntwo\n\nend\n';
+    const hunks = hunksOf(before, 'top\n\nkept words\n\nend\n');
+    expect(put(before, hunks)).toBe('top\n\nkept words\n\nend\n');
+    const kept = before.indexOf('kept');
+    expect(hunks.every((h) => h.to <= kept || h.from >= kept + 'kept words'.length)).toBe(true);
+    expect(hunks).toHaveLength(2);
+  });
+
+  test('any two texts: the changes make the one into the other', () => {
+    const random = mulberry32(11);
+    const lines = ['a\n', 'b\n', '\n', 'a b\n', 'नदी 🌊\n', '---\n', 'x\r\n'];
+    const text = () => Array.from({ length: Math.floor(random() * 9) }, () => lines[Math.floor(random() * lines.length)]).join('') + (random() < 0.3 ? 'end' : '');
+    for (let i = 0; i < 5000; i++) {
+      const [a, b] = [text(), text()];
+      const hunks = hunksOf(a, b);
+      expect(put(a, hunks)).toBe(b);
+      expect(hunks.every((h, n) => n === 0 || h.from >= (hunks[n - 1]?.to ?? 0))).toBe(true);
+    }
+  });
+
+  test('a note of 40 000 lines does not hold the app', () => {
+    const long = Array.from({ length: 40_000 }, (_, i) => `line ${i}\n`).join('');
+    const start = performance.now();
+    expect(put(long, hunksOf(long, `new\n${long}end\n`))).toBe(`new\n${long}end\n`);
+    expect(performance.now() - start).toBeLessThan(500);
+  });
+});
+
+test('Obsidian drops a change that shortens the properties: it is put in all the same', async () => {
+  const text = '---\na: 1\nb: 2\n---\nThe lamp.';
+  const o = open(text);
+  const view = o.v.app.workspace.getActiveViewOfType(MarkdownView)!;
+  const { transaction } = view.editor;
+  const names: (string | undefined)[] = [];
+  view.editor.transaction = (tx, name) => {
+    names.push(name);
+    if (name === 'set') transaction(tx);
+  };
+  expect(await writeNote(o.v.app, o.file, (t) => t.replace('b: 2\n', ''))).toBe(true);
+  expect(o.v.text(A)).toBe('---\na: 1\n---\nThe lamp.');
+  // Lists are numbered again in any change that is not a `set`, so one of several notes is never tried another way.
+  expect(await writeNote(o.v.app, o.file, (t) => t.replace('a: 1', 'a: 2'), WHOLE)).toBe(true);
+  expect(names).toEqual(['keep-writing', 'set', 'set']);
+});
+
+test('after a change of several notes, the form with the properties shows them as they are now: it writes all of them at the next edit', async () => {
+  const o = open('---\na: 1\n---\nx\n');
+  await writeNote(o.v.app, o.file, (t) => t.replace('a: 1', 'a: 1\nrecord: yes'), WHOLE);
+  expect(o.state.form).toBe('---\na: 1\nrecord: yes\n---\nx\n');
+});
+
+/**
+ * Two panes with one note, as Obsidian 1.13.3 has them (TextFileView): what is typed in one is shown in the other some 10 ms
+ * later. A pane with unsaved words merges a file that was written elsewhere into them, by what it saved last itself; the
+ * same words on both sides come twice then.
+ */
+function twoPanes(disk: string) {
+  const v = fakeVault({ [A]: disk });
+  const file = v.file(A) as TFile;
+  const plain = (text: string) => text.replace(/\r\n/g, '\n');
+  let merges = 0;
+  const panes = [0, 1].map(() => {
+    const p = { text: plain(disk), last: disk, dirty: false, saving: false, data: plain(disk) };
+    const editor = {
+      getValue: () => p.text, offsetToPos: (n: number) => n,
+      transaction: ({ changes }: { changes: { from: number; to: number; text: string }[] }) => {
+        for (const c of [...changes].reverse()) p.text = p.text.slice(0, c.from) + c.text + p.text.slice(c.to);
+      },
+    };
+    const save = async () => {
+      p.dirty = false;
+      if (p.last === p.text) return;
+      p.last = p.text;
+      p.saving = true;
+      const { text } = p;
+      await v.app.vault.process(file, () => text);
+      p.saving = false;
+    };
+    const view = Object.assign(new (MarkdownView as unknown as new () => MarkdownView)(), { file, editor, getMode: () => 'source', getViewData: () => p.text, setViewData: (text: string) => { p.text = text; }, save });
+    return { p, view };
+  });
+  const show = (text: string) => { for (const { p } of panes) p.text = p.data = text; };
+  const { process } = v.app.vault;
+  let queue = Promise.resolve();
+  // One write after the other, and each takes a moment.
+  v.app.vault.process = async (f, change) => {
+    const turn = queue;
+    let end = (): void => {};
+    queue = new Promise((resolve) => { end = resolve; });
+    await turn;
+    await new Promise((resolve) => setTimeout(resolve, 1));
+    const text = await process.call(v.app.vault, f, change);
+    setTimeout(end, 0);
+    for (const { p } of panes) {
+      if (p.saving || p.last === text) continue;
+      const base = p.last;
+      p.last = text;
+      if (p.dirty && p.text !== text && p.text !== base) merges++;
+      else p.text = p.data = plain(text);
+    }
+    return text;
+  };
+  Object.assign(v.app.workspace, { getActiveViewOfType: () => panes[0]!.view, getLeavesOfType: () => panes.map(({ view }) => ({ view })), trigger: (_: string, __: TFile, text: string) => show(text) });
+  const type = (n: number, words: string) => {
+    const { p } = panes[n]!;
+    p.text += words;
+    p.dirty = true;
+    setTimeout(() => { if (p.data !== p.text) show(p.text); }, 10);
+  };
+  return { v, file, panes, type, merges: () => merges };
+}
+
+describe('the note is open in two panes', () => {
+  test.each([['before it', 0], ['a moment before it', 9], ['long before it', 30]])('letters typed in the second pane %s stand once in the file and in both panes, and nothing is merged', async (_, wait) => {
+    for (const disk of ['The lamp.\n', 'The lamp.\r\n']) {
+      const o = twoPanes(disk);
+      o.type(1, 'Lit');
+      await new Promise((r) => setTimeout(r, wait));
+      expect(await writeNote(o.v.app, o.file, link)).toBe(true);
+      await new Promise((r) => setTimeout(r, 20));
+      const text = '---\nanswers:\n  - "[[Bank/lab#^b1]]"\n---\nThe lamp.\nLit';
+      expect([o.merges(), o.v.text(A), ...o.panes.map(({ p }) => p.text)]).toEqual([0, text, text, text]);
+    }
+  });
+  test('letters typed in either pane while it is saved', async () => {
+    for (const pane of [0, 1]) for (let when = 0; when < 40; when++) {
+      const o = twoPanes('The lamp.\n');
+      const write = writeNote(o.v.app, o.file, link);
+      for (let i = 0; i < when; i++) await Promise.resolve();
+      o.type(pane, 'Lit');
+      expect(await write).toBe(true);
+      await new Promise((r) => setTimeout(r, 20));
+      await Promise.all(o.panes.map(({ view }) => view.save()));
+      const text = '---\nanswers:\n  - "[[Bank/lab#^b1]]"\n---\nThe lamp.\nLit';
+      expect([pane, when, o.merges(), o.v.text(A), ...o.panes.map(({ p }) => p.text)]).toEqual([pane, when, 0, text, text, text]);
+    }
+  });
+  test('refused at the last moment, with a letter in the second pane that the first has not yet: the letter stays', async () => {
+    const o = twoPanes('The lamp.\n');
+    let looks = 0;
+    // The last look finds that another program wrote the note.
+    Object.assign(o.v.app.vault.adapter, { stat: async () => {
+      if (!o.panes[0]!.p.text.includes('answers')) return { mtime: 0, size: 0 };
+      if (looks++ === 0) o.type(1, 'Lit');
+      return { mtime: 5, size: 19 };
+    } });
+    expect(await writeNote(o.v.app, o.file, link)).toBe(false);
+    expect(looks).toBe(1);
+    expect(o.panes[1]!.p.text).toEndWith('The lamp.\nLit');
+  });
 });
