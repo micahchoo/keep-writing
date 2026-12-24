@@ -45,9 +45,9 @@ export interface Model {
    */
   composeFollowUps(question: string, answer: string, earlier: SectionText[], asked: string[], target: string, voice: Voice, signal?: AbortSignal): Promise<Composed<string>>;
   /** Up to three questions ABOUT a paragraph the owner pointed at. `asked` is what was already asked from that block. */
-  composeRevisit(paragraph: string, framing: string, asked: string[], voice: Voice): Promise<Composed<RevisitCandidate>>;
+  composeRevisit(paragraph: string, framing: string, asked: string[], voice: Voice, signal?: AbortSignal): Promise<Composed<RevisitCandidate>>;
   /** Up to three invitations SEEDED by a paragraph the draw found, aimed at the owner's present. No framing and no Stance: see INVITATION_TASK. */
-  composeInvitation(paragraph: string, asked: string[], lens: string): Promise<Composed<RevisitCandidate>>;
+  composeInvitation(paragraph: string, asked: string[], lens: string, signal?: AbortSignal): Promise<Composed<RevisitCandidate>>;
   /** Up to three lines on what a thread is about, to name a Piece by. Shown, never written. */
   summarize(sections: SectionText[]): Promise<Composed<string>>;
   /** One heading per section, in order, offered to the owner. Written only if they pick it. */
@@ -67,6 +67,13 @@ export const fetcher: BonsaiConfig['fetcher'] = async (url, init) => {
   const res = await requestUrl({ url, method: init.method, headers: init.headers, body: init.body, throw: false });
   return { status: res.status, text: res.text };
 };
+
+/**
+ * How long a question is waited for. It was 30 seconds, for everything: a model that needed 35 never brought one, and
+ * was sent the request a second time while it worked on the first (2026-12-23). A form that stands open keeps the 30. It is
+ * the wait for all the tries together, so that what the screen says is so.
+ */
+export const QUESTION_WAIT_MS = 20 * 60_000;
 
 export function createModel(settings: KeepWritingSettings, onLog?: (entry: CallLog) => void): Model {
   if (!settings.enableModel) {
@@ -96,14 +103,16 @@ export function createModel(settings: KeepWritingSettings, onLog?: (entry: CallL
    * through to an answer-only second arm. So the error is reported only when
    * nothing was composed — a recovered failure is not the user's problem.
    */
-  async function composing<T>(call: (cfg: BonsaiConfig) => Promise<T[]>): Promise<Composed<T>> {
+  async function composing<T>(call: (cfg: BonsaiConfig) => Promise<T[]>, more: Partial<BonsaiConfig> = {}): Promise<Composed<T>> {
     let failure: string | null = null;
     const cfg: BonsaiConfig = {
       ...base,
+      ...more,
       onLog: (entry) => {
         // `invalid` is the model answering badly, which is the model speaking;
         // only `error` means the exchange itself did not happen.
-        if (entry.outcome === 'error') failure = entry.reason ?? 'the call failed';
+        // The last exchange decides: a model that failed once and then declined did answer.
+        failure = entry.outcome === 'error' ? entry.reason ?? 'the call failed' : null;
         onLog?.(entry);
       },
     };
@@ -111,14 +120,17 @@ export function createModel(settings: KeepWritingSettings, onLog?: (entry: CallL
     return { questions, error: questions.length > 0 ? null : failure };
   }
 
+  /** A question may take long: its owner writes on meanwhile, and can stop it. */
+  const question = (signal?: AbortSignal): Partial<BonsaiConfig> => ({ within: { ms: QUESTION_WAIT_MS, since: null }, ...(signal ? { signal } : {}) });
+
   return {
     available: true,
     reason: '',
-    composeFollowUps: (question, answer, earlier, asked, target, voice, signal) =>
-      composing((cfg) => composeFollowUps(signal ? { ...cfg, signal } : cfg, question, answer, earlier, asked, target, voice)),
-    composeRevisit: (paragraph, framing, asked, voice) =>
-      composing((cfg) => composeRevisit(cfg, paragraph, framing, asked, voice)),
-    composeInvitation: (paragraph, asked, lens) => composing((cfg) => composeInvitation(cfg, paragraph, asked, lens)),
+    composeFollowUps: (asking, answer, earlier, asked, target, voice, signal) =>
+      composing((cfg) => composeFollowUps(cfg, asking, answer, earlier, asked, target, voice), question(signal)),
+    composeRevisit: (paragraph, framing, asked, voice, signal) =>
+      composing((cfg) => composeRevisit(cfg, paragraph, framing, asked, voice), question(signal)),
+    composeInvitation: (paragraph, asked, lens, signal) => composing((cfg) => composeInvitation(cfg, paragraph, asked, lens), question(signal)),
     summarize: (sections) => composing((cfg) => summarizeThread(cfg, sections)),
     suggestHeadings: (sections) => composing((cfg) => suggestHeadings(cfg, sections)),
   };

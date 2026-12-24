@@ -4,7 +4,7 @@ A vault that interviews you, so that you keep writing.
 
 A blank page stops you; a question doesn't. keep-writing puts one into your daily note in [Obsidian](https://obsidian.md), you answer it in your own words, and the next questions come out of what you already wrote — so it never runs out.
 
-![In a daily note, an answer is written under a question; "Mark this answer done, and follow up" is chosen from the right-click menu; the answer gains a block id and a link to the question it answers; the model offers three follow-up questions from what was written, and the chosen one lands below the answer.](https://raw.githubusercontent.com/micahchoo/keep-writing/main/docs/img/loop.gif)
+![In a daily note, an answer is written under a question; "Mark this answer done, and follow up" is chosen from the right-click menu; a message says that questions are being made, and the writing goes on; a second message says that three follow-ups are ready; they are opened as a list, and the chosen one lands below the answer.](https://raw.githubusercontent.com/micahchoo/keep-writing/main/docs/img/loop.gif)
 
 > **In the community store, and early.** Search community plugins for **keep-writing**. Needs **Obsidian 1.13 or newer**. Questions built from your own writing need a model endpoint; everything else works without one.
 
@@ -16,7 +16,7 @@ A blank page stops you; a question doesn't. keep-writing puts one into your dail
 - **Turns your old writing into new questions.** Highlight a paragraph and you are asked about *that paragraph*. Let the draw find one and you get a question about your life *now* — most of what it can reach is years old, and a question about 2020 is a question for whoever you were then. Any paragraph in the folders you choose counts, as it is; nothing is added to it.
 - **Lets you rewrite how it asks.** The AI's instructions are in settings: who is asking, and where it looks for each kind of question. The reply format stays fixed, so no edit can stop the questions, and every box has a way back to its default.
 - **Lets you stop.** **Finish for now** keeps your answer and links it to its question. No model is called and no question comes after it.
-- **Follows up, when you ask.** Mark an answer done and the model reads it, then offers the next question. Run it again next week and it writes fresh ones.
+- **Follows up, when you ask.** Mark an answer done, and the model reads it and makes the next questions. Write on while it works: no list opens by itself, and the questions wait until you ask to see them. You can stop it.
 - **Opens where you stopped.** Leave a place to return to, with one press or in your own words, in any note. The next time you open today's note it offers that place: go there, later, or drop it. Works without AI.
 - **Links every answer** to the question that caused it, which is what stops a question coming back once you have answered it.
 - **Grows pieces out of days.** A question and its follow-ups can leave the daily note and become a piece of its own, with every link following the words. Changed your mind, today or next year? Take it back: the words return to their place under their questions, with all that you wrote in the piece since.
@@ -43,7 +43,7 @@ On first run, **Set up keep-writing** finds your daily notes, lists the folders 
 
 4. Write. Then, with the cursor still in your answer, choose how to end:
    - **Finish for now** keeps the answer and stops there.
-   - **Mark this answer done, and follow up** keeps it too, then the model reads what you wrote and offers the next question.
+   - **Mark this answer done, and follow up** keeps it too, then the model reads what you wrote. A message says when the next questions are ready.
 
 Either way your answer gets an id and a link back to the question. You can ask for a follow-up on a finished answer any day.
 
@@ -54,9 +54,11 @@ On the editor's right-click menu under **keep-writing**, and in the command pale
 | Command | What happens |
 |---|---|
 | **Set up keep-writing** | Daily notes, writing folders, banks and AI server in one place. Runs on first load; run it again any time. |
-| **Draw a question** | Three to choose from, and **Ask my own…** to search the banks or write a new question. A bank question is written straight in; a paragraph of yours goes to the model first. |
+| **Draw a question** | Three to choose from, and **Ask my own…** to search the banks or write a new question. A bank question is written straight in. For a paragraph of yours, the model first makes questions, and you write on until you want to see them. |
 | **Finish for now** | Keeps the answer the cursor is in, links it to its question, and stops. Never calls the model. |
-| **Mark this answer done, and follow up** | Keeps the answer the same way, then offers what follows from it. Run it again for fresh follow-ups. |
+| **Mark this answer done, and follow up** | Keeps the answer the same way, then makes follow-ups. Run it again to see the ones that wait. When none wait, it makes new ones. |
+| **Show the questions you asked for** | What the model made and what it is making still. Pick one, ask for others, stop, or let go. |
+| **Stop making questions** | Ends every request that is under way. Your server may still work on the last one for a while. |
 | **Leave a place to return to** | Keeps where you are, in any note. **Leave a place, in your own words** lets you say what to come back to. |
 | **Return to the place you left** | Shows the place that waits, whenever you want it. |
 | **Ask about the selection** | Highlight text in **any** note and be asked about it. The question lands in today's note. |
@@ -71,7 +73,7 @@ On the editor's right-click menu under **keep-writing**, and in the command pale
 
 ## On a phone
 
-Where the editor menu opens on a phone, its keep-writing actions are listed flat, because a submenu wants a hover. The quickest way in is the toolbar: in Settings → Toolbar, add **keep-writing: Draw a question**, **keep-writing: Finish for now** and **keep-writing: Leave a place to return to**. Finish has a check mark and Leave a place has a bookmark. **Mark this answer done, and follow up** has a speech bubble with an arrow.
+Where the editor menu opens on a phone, its keep-writing actions are listed flat, because a submenu wants a hover. The quickest way in is the toolbar: in Settings → Toolbar, add **keep-writing: Draw a question**, **keep-writing: Finish for now** and **keep-writing: Leave a place to return to**. Finish has a check mark and Leave a place has a bookmark. **Mark this answer done, and follow up** has a speech bubble with an arrow. A phone has no status bar, so add **keep-writing: Show the questions you asked for** too, with its two speech bubbles.
 
 ## Settings
 

@@ -1,8 +1,5 @@
-import { describe, expect, test, spyOn } from 'bun:test';
+import { describe, expect, test } from 'bun:test';
 import { markAnswered, parseAsks } from '../src/asks';
-import KeepWritingPlugin from '../src/main';
-import { ChoiceModal } from '../src/modals';
-import { selectionParagraph } from '../src/selection';
 import { fakeVault } from './fake-vault';
 
 const answer = '> [!ask] What happened?\n> from [[Bank/q#^q]]\n\nMy original answer.\n';
@@ -43,66 +40,6 @@ describe('marking retains the answer and its owning question', () => {
     expect(result.kind).toBe('ok');
     expect(v.text('Sittings/day.md')).toMatch(/- First answer item\. \^[a-z0-9]{6}\n- Second answer item\./);
   });
-});
-
-test('an offer finishing after unload opens no chooser', async () => {
-  const v = fakeVault({ 'x.md': 'A deliberately selected paragraph.\n', 'Sittings/day.md': '## Asked\n' });
-  const source = selectionParagraph(v.app, v.file('x.md'), 'A deliberately selected paragraph.', 0, 'Sittings');
-  let release!: (value: { candidates: { question: string }[]; error: null }) => void;
-  const plugin = Object.create(KeepWritingPlugin.prototype) as KeepWritingPlugin;
-  Object.assign(plugin, { app: v.app, unloaded: false, model: { available: false }, interview: { offerFrom: () => new Promise(resolve => { release = resolve; }) } });
-  const show = spyOn(ChoiceModal.prototype, 'open').mockImplementation(() => {});
-  try {
-    const pending = (plugin as unknown as { offer(...args: unknown[]): Promise<void> }).offer(v.file('Sittings/day.md'), source, 'pointed');
-    (plugin as unknown as { unloaded: boolean }).unloaded = true; release({ candidates: [{ question: 'What changed?' }], error: null });
-    await pending;
-    expect(show).not.toHaveBeenCalled();
-    expect(v.writes).toHaveLength(0);
-  } finally { show.mockRestore(); }
-});
-
-// The model can take half a minute. Someone who asks for a follow-up and then
-// finishes has stopped: the reply must not open a chooser over them.
-test('finishing while a follow-up composes drops it, and a later one still opens', async () => {
-  let release!: (value: unknown) => void;
-  const answered = { ref: { path: 'Sittings/day', blockId: 'a' }, ask: {}, questions: ['What changed?'], error: null };
-  const plugin = Object.create(KeepWritingPlugin.prototype) as KeepWritingPlugin;
-  let finishes = 0;
-  let keeps = false;
-  Object.assign(plugin, {
-    model: { available: true },
-    interview: { markAt: (_p: unknown, turn: { kept(): void }) => { if (keeps) turn.kept(); return new Promise(resolve => { release = resolve; }); }, finish: async () => { finishes++; return true; } },
-  });
-  const command = plugin as unknown as Record<'markUnderCursor' | 'finishUnderCursor', (view: unknown, line: number) => Promise<void>>;
-  const document = '> [!ask] What happened?\n> from [[Bank/q#^q]]\n\nMine.\n';
-  const view = { file: { path: 'Sittings/day.md' }, editor: { getValue: () => document } };
-  const { Notice } = await import('obsidian');
-  Object.assign(Notice.prototype, { hide() {} });
-  let shown = 0;
-  const previous = ChoiceModal.prototype.open;
-  ChoiceModal.prototype.open = function () { shown++; };
-  try {
-    const pending = command.markUnderCursor(view, 3);
-    await Promise.resolve();
-    // Still keeping: that keeping says so, and Finish adds no second message or write.
-    await command.finishUnderCursor(view, 3);
-    release(answered);
-    await pending;
-    expect(finishes).toBe(0);
-    expect(shown).toBe(0);
-    keeps = true;
-    const composing = command.markUnderCursor(view, 3);
-    await Promise.resolve();
-    await command.finishUnderCursor(view, 3);
-    release(answered);
-    await composing;
-    expect(shown).toBe(0);
-    const later = command.markUnderCursor(view, 3);
-    await Promise.resolve();
-    release(answered);
-    await later;
-    expect(shown).toBe(1);
-  } finally { ChoiceModal.prototype.open = previous; }
 });
 
 test('an answer whose list follows with no blank line is kept on its first line', async () => {

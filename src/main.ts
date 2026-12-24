@@ -9,17 +9,19 @@
 // the first only ever showed an offer the owner was about to answer, which is
 // what a modal is for. What is left is commands.
 
-import { MarkdownView, Notice, Platform, Plugin, TFile } from 'obsidian';
+import { MarkdownView, Notice, Platform, Plugin, TFile, editorInfoField } from 'obsidian';
 import type { App, Menu, WorkspaceLeaf } from 'obsidian';
 import { CUSTOM_BANK } from './bank';
 import type { Drawn } from './bank';
+import { Asking, SETTINGS_CHANGED } from './asking';
+import { AskingView } from './asking-view';
 import { carryCursor, notUndone } from './carried-cursor';
-import { pickAnswer, sameAnswer } from './asks';
+import { idStays } from './id-stays';
+import { endsKeptAnswer, pickAnswer, sameAnswer } from './asks';
 import type { FindLine, PickedAnswer } from './asks';
-import { Interview, REVISIT_FALLBACK, emptyDrawLine, jarsLine } from './interview';
-import type { Answered, Reach } from './interview';
+import { Interview, emptyDrawLine, jarsLine } from './interview';
 import { createModel, fetcher } from './model';
-import type { Model, RevisitCandidate } from './model';
+import type { Model } from './model';
 import { BankInstallModal, offerBankUpdate } from './bank-modals';
 import { normalizeBankWeights } from './bank-mix';
 import { INVITATION_WHERE, LENS_VERSION, MAX_STANCE_WORDS, REVISIT_WHERE, readLens, upgradeLens } from './lens';
@@ -32,13 +34,12 @@ import { doctorLine, runDoctor, skippedLines } from './doctor';
 import type { Finding } from './doctor';
 import type { Choice } from './modals';
 import { sittingName } from './paragraphs';
-import type { Paragraph } from './paragraphs';
 import { openView, saveEditors } from './note-write';
 import { RETURN_TO, cursorAt, spotAt } from './place';
 import type { Cursor, Found } from './place';
 import { LeaveModal, PlaceModal, PlaceNotice, Typing, isTodaysNote } from './place-offer';
 import { formatRef } from './refs';
-import { Refused, modelFailureLine, refusalLine } from './refusal';
+import { Refused, refusalLine } from './refusal';
 import { DEFAULT_SETTINGS, KeepWritingSettingTab, keepBanksFresh, keepFoldersFresh, normalizeBankShare, readFolders } from './settings';
 import { STARTER_BANK } from './starter-bank';
 import type { KeepWritingSettings } from './settings';
@@ -55,6 +56,11 @@ const FINISH = 'Finish for now';
 const MARK = 'Mark this answer done, and follow up';
 /** What MARK is called in the menu of an answer that is done already. */
 const FOLLOW_UP = 'Ask a follow-up';
+/** And of one whose follow-ups are being made, or wait. */
+const STOP_THIS = 'Stop the follow-ups';
+const SEE_THESE = 'See the follow-ups';
+const SHOW_QUESTIONS = 'Show the questions you asked for';
+const STOP_QUESTIONS = 'Stop making questions';
 const LEAVE = 'Leave a place to return to';
 const LEAVE_WORDS = 'Leave a place, in your own words';
 const RETURN = 'Return to the place you left';
@@ -124,20 +130,19 @@ export function addMenuActions(menu: Menu, actions: MenuAction[], mobile: boolea
  * the two would do the same thing; its command stays, because a hotkey may
  * hold it.
  */
-export function answerActions(kept: boolean, modelOn: boolean, finish: () => void, followUp: () => void): MenuAction[] {
+export function answerActions(kept: boolean, modelOn: boolean, finish: () => void, followUp: () => void, under: { making: boolean; act: () => void } | null = null): MenuAction[] {
   const actions: MenuAction[] = [{ title: FINISH, icon: 'check', run: finish }];
-  if (modelOn) actions.push({ title: kept ? FOLLOW_UP : MARK, icon: 'message-circle-reply', run: followUp });
+  if (under) actions.push({ title: under.making ? STOP_THIS : SEE_THESE, icon: under.making ? 'circle-stop' : 'messages-square', run: under.act });
+  else if (modelOn) actions.push({ title: kept ? FOLLOW_UP : MARK, icon: 'message-circle-reply', run: followUp });
   return actions;
 }
 
-/** A finish or a Follow-up under way, so that a second press is weighed against it. */
-interface AnswerAction {
+/** An answer being kept, so that a second press on it is weighed against the first. */
+interface Keeping {
   /** Null when the cursor was in no answer: it is only refused. */
   picked: PickedAnswer | null;
-  kind: 'finish' | 'followUp';
-  /** The answer is kept, and only the model is being waited for. */
-  composing: boolean;
-  stop: AbortController;
+  /** Whether Follow-ups are asked for once it is kept. Finish takes that back. */
+  followUp: boolean;
 }
 
 export default class KeepWritingPlugin extends Plugin {
@@ -146,7 +151,10 @@ export default class KeepWritingPlugin extends Plugin {
   interview!: Interview;
   /** Set on unload. A modal or a model reply can outlive the plugin; neither may act after it. */
   private unloaded = false;
-  private action: AnswerAction | null = null;
+  private asking!: Asking;
+  private askingView!: AskingView;
+  /** Every answer now being kept. Questions that are made for one after that are `asking`'s. */
+  private under = new Set<Keeping>();
   /** Settles when the answer now being kept is written. */
   private keeping: Promise<void> | undefined;
   /** The Interview's last message. The next replaces it, so two presses never leave two on the screen. */
@@ -167,7 +175,31 @@ export default class KeepWritingPlugin extends Plugin {
       leave: (from, to) => this.leaveNote(from, to),
     });
 
-    this.registerEditorExtension([carryCursor, notUndone]);
+    this.asking = new Asking({
+      app: this.app,
+      interview: () => this.interview,
+      modelOn: () => this.model.available,
+      say: (message) => this.say(message),
+      run: (job) => this.run(job),
+      list: () => this.askingView.open(),
+      begun: (request) => this.askingView.begun(request),
+      changed: () => this.askingView.changed(),
+      opening: () => this.askingView.quiet(),
+      arrived: (request) => this.askingView.arrived(request),
+    });
+    this.askingView = new AskingView(this.app, this.addStatusBarItem(), () => this.asking, (job) => this.run(job), {
+      say: (message) => this.say(message),
+      standing: () => !!this.said?.messageEl.isConnected,
+      hide: () => this.said?.hide(),
+    });
+    this.register(() => { this.asking.requests.clear(); this.askingView.close(); });
+
+    this.registerEvent(this.app.vault.on('rename', (file, from) => { if (file instanceof TFile) this.asking.renamed(file, from); }));
+
+    this.registerEditorExtension([carryCursor, notUndone, idStays((state, line, id) => {
+      const file = state.field(editorInfoField, false)?.file;
+      return !!file && isSitting(file, this.settings.sittingsFolder) && endsKeptAnswer(this.app, file, state.doc.toString(), line.number - 1, id);
+    })]);
 
     // A Sitting nobody has written in yet is a blank page, and the blank page
     // is the failure mode the owner named. Whoever makes the note — this
@@ -218,6 +250,8 @@ export default class KeepWritingPlugin extends Plugin {
         if (view instanceof MarkdownView) this.run(() => this.markUnderCursor(view, editor.getCursor().line));
       },
     });
+    this.addCommand({ id: 'show-questions', name: SHOW_QUESTIONS, icon: 'messages-square', callback: () => this.run(() => this.asking.open()) });
+    this.addCommand({ id: 'stop-questions', name: STOP_QUESTIONS, icon: 'circle-stop', callback: () => this.say(this.asking.stopAll()) });
     this.addCommand({
       id: 'leave-place',
       name: LEAVE,
@@ -267,17 +301,24 @@ export default class KeepWritingPlugin extends Plugin {
         if (selected.trim()) actions.push({ title: ASK_SELECTION, icon: 'message-circle-question', run: () => this.run(() => this.askAboutSelection(view, selected, from)) });
         const file = view.file;
         if (isSitting(file, this.settings.sittingsFolder)) {
-          const kept = this.interview.keptAt({ file, line: at, document: editor.getValue() });
+          const picked = { file, line: at, document: editor.getValue() };
+          const kept = this.interview.keptAt(picked);
+          const request = this.asking.at(picked);
+          const making = !!request?.job;
           actions.push(
             ...answerActions(
               kept,
               this.model.available,
               () => this.run(() => this.finishUnderCursor(view, at)),
               () => this.run(() => this.markUnderCursor(view, at)),
+              request && (making || request.questions.length > 0)
+                ? { making, act: () => { if (making) this.say(this.asking.stop(request)); else this.run(() => this.asking.show(request)); } }
+                : null,
             ),
           );
           actions.push({ title: GRADUATE, icon: 'sprout', run: () => this.run(() => this.graduateThreads()) });
         }
+        if (this.asking.requests.list().length) actions.push({ title: SHOW_QUESTIONS, icon: 'messages-square', run: () => this.run(() => this.asking.open()) });
         if (file && canTakeBack(this.app, file)) actions.push({ title: TAKE_BACK, icon: 'undo-2', run: () => this.run(() => this.takeBackGraduation()) });
         actions.push(
           { title: LEAVE, icon: 'bookmark', run: () => this.run(() => this.leavePlace(view, at)) },
@@ -373,7 +414,7 @@ export default class KeepWritingPlugin extends Plugin {
       // The draw chose it, not the owner: an Invitation, aimed at their
       // present. Except the pick-up, which the owner chose at the end of an
       // earlier Sitting — that one is interviewed, and reads in place.
-      else this.run(() => this.offer(sitting, source, pick.pickUp ? 'pointed' : 'picked', pick.pickUp ? place : null));
+      else this.asking.paragraph(sitting, source, pick.pickUp ? 'pointed' : 'picked', pick.pickUp ? place : null);
     });
   }
 
@@ -419,167 +460,84 @@ export default class KeepWritingPlugin extends Plugin {
     const paragraph = this.interview.selection({ file, selected, line, document: view.editor.getValue() });
     if (!paragraph) return;
     // The owner went and pointed at this: interview it.
-    await this.offer(await this.interview.sitting(file), paragraph, 'pointed');
-  }
-
-  /** bonsai's questions from a paragraph, as the second chooser. */
-  private async offer(sitting: TFile, paragraph: Paragraph, reach: Reach, place: Found | null = null): Promise<void> {
-    const offer = await this.composing(() => this.interview.offerFrom(paragraph, reach));
-    if (this.unloaded) return;
-    // The fallback below is indistinguishable from a composed question, so a
-    // failure must say so. Silently substituting it told the owner the model
-    // had answered when it had never been reached.
-    if (offer.error) new Notice(modelFailureLine(offer.error));
-    // A paragraph is never a dead end: with nothing composed, the one fixed form.
-    const candidates: RevisitCandidate[] = offer.candidates.length
-      ? offer.candidates
-      : [{ question: REVISIT_FALLBACK }];
-    choose(
-      this.app,
-      candidates.map((c) => revisitChoice(c)),
-      paragraph.title,
-      (candidate) => this.run(() => this.interview.acceptFrom(sitting, paragraph, candidate, place)),
-    );
+    this.asking.paragraph(await this.interview.sitting(file), paragraph, 'pointed');
   }
 
   /**
    * Keep the answer the cursor is in, and stop. Finishing wins over a
-   * Follow-up: one still keeping this answer goes on to keep it and says so,
-   * and asks nothing; one already composing is dropped.
+   * Follow-up on the same answer, being kept or being made. What is made for
+   * another answer goes on: its owner is writing meanwhile, which is the point.
    */
   private async finishUnderCursor(view: MarkdownView, line: number): Promise<void> {
     const file = view.file;
     if (!file) return;
     const document = view.editor.getValue();
-    const { action, before, same } = this.begin(pickAnswer(file.path, document, line), 'finish');
-    if (same && before) {
-      if (before.kind === 'finish') return;
-      before.stop.abort();
-      if (before.composing) {
-        this.action = null;
-        this.say('Follow-up stopped. Your answer is kept.');
-      }
+    const picked = pickAnswer(file.path, document, line);
+    const before = this.beingKept(picked);
+    if (before) {
+      // Still being kept: that says so by itself, and nothing is asked after it.
+      before.followUp = false;
       return;
     }
-    before?.stop.abort();
-    this.action = action;
-    try {
-      await this.inTurn(() => this.interview.finish({ file, line, document }));
-    } finally {
-      this.end(action);
+    const request = this.asking.at({ file, line, document });
+    const stopped = request?.job ? this.asking.stop(request) : null;
+    if (stopped && this.interview.keptAt({ file, line, document })) {
+      this.say(`Your answer is kept. ${stopped}`);
+      return;
     }
+    await this.keep({ picked, followUp: false }, () => this.interview.finish({ file, line, document }));
   }
 
-  /** What a press starts, what is under way, and whether both are about one answer. */
-  private begin(picked: PickedAnswer | null, kind: AnswerAction['kind']): { action: AnswerAction; before: AnswerAction | null; same: boolean } {
-    const before = this.action ?? null;
-    return {
-      action: { picked, kind, composing: false, stop: new AbortController() },
-      before,
-      same: !!before?.picked && !!picked && sameAnswer(before.picked, picked),
-    };
+  /** The keeping under way that is about this answer. */
+  private beingKept(picked: PickedAnswer | null): Keeping | null {
+    if (!picked) return null;
+    return [...this.under].find((k) => k.picked && sameAnswer(k.picked, picked)) ?? null;
   }
 
-  private end(action: AnswerAction): void {
-    if (this.action === action) this.action = null;
+  private async keep<T>(keeping: Keeping, job: () => Promise<T>): Promise<T> {
+    this.under.add(keeping);
+    try {
+      return await this.inTurn(job);
+    } finally {
+      this.under.delete(keeping);
+    }
   }
 
   /**
    * One answer is kept at a time: each keeping writes the note, and the next
-   * must read what it wrote. `done` ends the turn early, once the writing is
-   * over and only the model is being waited for.
+   * must read what it wrote.
    */
-  private async inTurn<T>(job: (done: () => void) => Promise<T>): Promise<T> {
+  private async inTurn<T>(job: () => Promise<T>): Promise<T> {
     const before = this.keeping;
     let done = (): void => {};
     this.keeping = new Promise<void>((resolve) => { done = resolve; });
     await before;
     try {
-      return await job(done);
+      return await job();
     } finally {
       done();
     }
   }
 
   /**
-   * Mark the answer the cursor is in, then offer whatever bonsai found in it.
-   * The note and the line are read here, while the editor still holds focus.
+   * Keep the answer the cursor is in, then ask for questions that follow from
+   * it. The note and the line are read here, while the editor still holds
+   * focus. What comes of it is asking.ts's: this ends when the answer is kept.
    *
-   * Run it again on the same answer to ask for another Follow-up: marking an
-   * answer twice writes nothing, and the Follow-up is sampled, so it usually
-   * finds other questions. That is the way back to a dismissed offer; nothing
-   * is kept between. "Different questions" in the chooser is the sure way:
-   * the modal still holds what it offered, and hands it back to be excluded.
+   * Run it again on the same answer to see what came, or, when nothing waits,
+   * to ask for another Follow-up: marking an answer twice writes nothing.
    */
   private async markUnderCursor(view: MarkdownView, line: number): Promise<void> {
     const file = view.file;
     if (!file) return;
     const document = view.editor.getValue();
     const picked = pickAnswer(file.path, document, line);
-    const { action, before, same } = this.begin(picked, 'followUp');
-    // Asked for already, and not stopped since: the same press.
-    if (same && before?.kind === 'followUp' && !before.stop.signal.aborted) return;
-    before?.stop.abort();
-    this.action = action;
-    const { signal } = action.stop;
-    const answered = await this.composing(
-      () =>
-        this.inTurn((done) =>
-          this.interview.markAt({ file, line, document }, {
-            signal,
-            kept: () => {
-              action.composing = true;
-              done();
-            },
-          }),
-        ),
-      signal,
-    ).finally(() => this.end(action));
-    if (!answered || this.unloaded || signal.aborted) return;
-    this.offerFollowUps(file, answered, picked, answered.questions, answered.error, []);
-  }
-
-  /**
-   * The chooser for Follow-ups. `offered` is every question shown for this
-   * answer since it was marked, so "Different questions" never repeats one.
-   */
-  private offerFollowUps(file: TFile, answered: Answered, picked: PickedAnswer | null, questions: string[], error: string | null, offered: string[]): void {
-    if (questions.length === 0) {
-      // Never nothing: a silent command reads as a broken one. And never the
-      // WRONG nothing: "nothing to follow up with" is the model declining, and
-      // saying it after a 404 blamed the model for a setting the owner could
-      // have fixed in ten seconds.
-      new Notice(
-        !this.model.available
-          ? 'AI questions are off in settings, so there is no follow-up.'
-          : error
-            ? modelFailureLine(error)
-            : offered.length
-              ? 'No different questions this time.'
-              : 'Nothing to follow up with. Run it again to ask afresh.',
-      );
-      return;
-    }
-    const shown = [...offered, ...questions];
-    const choices: Choice<string | null>[] = [
-      ...questions.map(question => ({ value: question, title: question })),
-      { value: null, title: 'Different questions', note: 'Ask again, leaving out the ones shown here' },
-    ];
-    choose(this.app, choices, 'Follow up · or ask for different questions', question => {
-      if (question !== null) {
-        this.run(() => this.interview.acceptFollowUp(file, question, answered.ref));
-        return;
-      }
-      this.run(async () => {
-        const { action, before } = this.begin(picked, 'followUp');
-        before?.stop.abort();
-        action.composing = true;
-        this.action = action;
-        const { signal } = action.stop;
-        const more = await this.composing(() => this.interview.moreFollowUps(file, answered, shown, signal), signal).finally(() => this.end(action));
-        if (!this.unloaded && !signal.aborted) this.offerFollowUps(file, answered, picked, more.questions, more.error, shown);
-      });
-    });
+    // Asked for already: the same press.
+    if (this.beingKept(picked)) return;
+    const had = this.asking.at({ file, line, document });
+    const keeping: Keeping = { picked, followUp: true };
+    const answer = await this.keep(keeping, () => this.interview.mark({ file, line, document }));
+    if (answer && !this.unloaded && keeping.followUp) this.asking.followUp(answer, picked?.text ?? '', had);
   }
 
   // -------------------------------------------------------------------------
@@ -835,22 +793,6 @@ export default class KeepWritingPlugin extends Plugin {
     }
   }
 
-  /**
-   * Hold a "Composing…" notice for as long as bonsai is reading. Every model
-   * call here takes seconds, and without this the command looks like it did
-   * nothing.
-   */
-  private async composing<T>(job: () => Promise<T>, signal?: AbortSignal): Promise<T> {
-    if (!this.model.available) return job();
-    const notice = new Notice('Composing…', 0);
-    signal?.addEventListener('abort', () => notice.hide());
-    try {
-      return await job();
-    } finally {
-      notice.hide();
-    }
-  }
-
   // -------------------------------------------------------------------------
 
   /**
@@ -894,6 +836,8 @@ export default class KeepWritingPlugin extends Plugin {
 
   private say(message: string): void {
     this.said?.hide();
+    // On a phone this one would stand behind them.
+    if (Platform.isMobile) this.askingView.quiet();
     this.said = new Notice(message);
   }
 
@@ -909,7 +853,16 @@ export default class KeepWritingPlugin extends Plugin {
     return probeServers(fetcher, this.settings.baseUrl, this.settings.apiKey);
   }
 
+  /** What the model now in use was built from, of all that says where a request goes. */
+  private server = '';
+
+  private serverNow(): string {
+    const { enableModel, baseUrl, model, apiKey } = this.settings;
+    return JSON.stringify([enableModel, baseUrl, model, apiKey]);
+  }
+
   private buildModel(): Model {
+    this.server = this.serverNow();
     return createModel(this.settings, (e) => console.debug('[keep-writing]', e));
   }
 
@@ -949,6 +902,8 @@ export default class KeepWritingPlugin extends Plugin {
     this.app.secretStorage.setSecret('keep-writing-api-key', this.settings.apiKey);
     if ((this.app.secretStorage.getSecret('keep-writing-api-key') ?? '') !== this.settings.apiKey) throw new Error('Could not save the API key to Obsidian secret storage.');
     await this.persistSettings();
+    // A retry goes to the server the request began with. When that is not in settings any more, there must be none.
+    if (this.server !== this.serverNow()) this.asking?.requests.interrupt(SETTINGS_CHANGED);
     this.model = this.buildModel();
   }
 
@@ -977,13 +932,6 @@ function drawnChoice(drawn: Drawn, place: Found | null): Choice<Drawn> {
   return { value: drawn, title: text.replace(/\s+/g, ' ').trim(), note: [what, title, ...meta].join(' · ') };
 }
 
-/** Pure: one composed question as a row, with its due marker when it has one. */
-function revisitChoice(candidate: RevisitCandidate): Choice<RevisitCandidate> {
-  const row: Choice<RevisitCandidate> = { value: candidate, title: candidate.question };
-  if (candidate.dueDays !== undefined) row.note = `due in ${candidate.dueDays} days`;
-  return row;
-}
-
 /** Long enough to read a few sentences of one's own. */
 const WORDS_MS = 12_000;
 
@@ -1000,7 +948,8 @@ async function moveCursor(app: App, file: TFile, find: (text: string) => Cursor 
   const until = Date.now() + CATCH_UP_MS;
   for (;;) {
     const view = app.workspace.getActiveViewOfType(MarkdownView);
-    if (view?.file?.path !== file.path) return false;
+    // Reading view has no cursor, and its editor does not follow the file: waiting for it was 1.5 s without a sign.
+    if (view?.file?.path !== file.path || view.getMode() !== 'source') return false;
     const at = find(view.editor.getValue());
     if (at) {
       const { room } = at;

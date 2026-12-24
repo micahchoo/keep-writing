@@ -46,11 +46,13 @@ const REASON_MAX = 160;
 export function modelFailureLine(reason: string): string {
   const said = reason.trim();
   if (!said) return 'The model did not answer.';
+  const CHECK = 'Check the server in keep-writing’s settings, or turn AI questions off.';
+  if (said.startsWith('no usable answer in')) return `There was ${said}. ${CHECK}`;
   const line = `The model did not answer. ${said.length > REASON_MAX ? said.slice(0, REASON_MAX) + '…' : said}`;
   // Nothing listening is the commonest first-run failure, and the one whose
   // fix the endpoint's words do not name. A server that answered, even with
   // an error, has said what is wrong in its own words.
-  return UNREACHED.test(said) ? `${line} Check the server in keep-writing’s settings, or turn AI questions off.` : line;
+  return UNREACHED.test(said) ? `${line}${/[.!?…]$/.test(line) ? '' : '.'} ${CHECK}` : line;
 }
 
 /** What Electron, node and our own timeout say when nothing answered at all. */

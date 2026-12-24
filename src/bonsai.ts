@@ -54,12 +54,22 @@ export interface BonsaiConfig {
    */
   maxTokens?: number;
   timeoutMs?: number;
+  /** One wait for all the requests of a job and its second try: a reply that cannot be used is asked for again, up to four times. */
+  within?: { ms: number; since: number | null };
   onLog?: (entry: CallLog) => void;
   /** Aborted, no further call leaves: not a retry, not a second arm. A call already out is not recalled. */
   signal?: AbortSignal;
 }
 
 const DEFAULT_TIMEOUT_MS = 30_000;
+
+/** Nothing came in time. The server may well be at work still, so nothing else is sent after it. */
+class Late extends Error {
+  constructor(ms: number) {
+    super(ms < 60_000 ? `timeout after ${ms} ms` : `no usable answer in ${Math.round(ms / 60_000)} minutes`);
+  }
+}
+
 const DEFAULT_MAX_TOKENS = 2048;
 
 // Phrases that refer to the conversation itself. A follow-up must read as a
@@ -113,8 +123,14 @@ async function chat(cfg: BonsaiConfig, job: CallLog['job'], messages: Message[])
     max_tokens: cfg.maxTokens ?? DEFAULT_MAX_TOKENS,
     messages,
   });
-  const timeoutMs = cfg.timeoutMs ?? DEFAULT_TIMEOUT_MS;
-  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  const { within } = cfg;
+  if (within) within.since ??= Date.now();
+  const whole = within?.ms ?? cfg.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  const timeoutMs = whole - (within ? Date.now() - (within.since ?? 0) : 0);
+  if (timeoutMs <= 0) throw new Late(whole);
+  // Not kept open for the next one: when a connection that was used before breaks, the app sends the request again by
+  // itself, also one that was stopped (8 of 8, 2026-12-23).
+  const headers: Record<string, string> = { 'Content-Type': 'application/json', Connection: 'close' };
   const key = cfg.apiKey?.trim();
   if (key) headers['Authorization'] = `Bearer ${key}`;
 
@@ -125,7 +141,7 @@ async function chat(cfg: BonsaiConfig, job: CallLog['job'], messages: Message[])
   // not, so a script that imports this module needs a browser-ish global.
   let timer: number | undefined; // what the DOM's setTimeout returns, not node's Timeout
   const timeout = new Promise<never>((_, reject) => {
-    timer = window.setTimeout(() => reject(new Error(`timeout after ${timeoutMs} ms`)), timeoutMs);
+    timer = window.setTimeout(() => reject(new Late(whole)), timeoutMs);
   });
   try {
     const res = await Promise.race([
@@ -213,9 +229,11 @@ function wordCount(s: string): number {
 /**
  * How a job ended. `abstain` is the model declining, which is a legal answer
  * and must not be worked around; `failed` is transport trouble or output the
- * checks rejected twice, which a caller may answer with a second arm.
+ * checks rejected twice, which a caller may answer with a second arm, unless it
+ * was `late`: the server still has the first request, and a second would only
+ * stand behind it.
  */
-type JobResult<T> = { kind: 'ok'; value: T } | { kind: 'abstain' } | { kind: 'failed' };
+type JobResult<T> = { kind: 'ok'; value: T } | { kind: 'abstain' } | { kind: 'failed'; late?: boolean };
 
 function valueOrNull<T>(r: JobResult<T>): T | null {
   return r.kind === 'ok' ? r.value : null;
@@ -255,7 +273,7 @@ async function runJob<T>(
     } catch (err) {
       const reason = err instanceof Error ? err.message : String(err);
       cfg.onLog?.({ job, attempt, ms: Date.now() - started, outcome: 'error', reason });
-      return { kind: 'failed' };
+      return { kind: 'failed', late: err instanceof Late };
     }
     const ms = Date.now() - started;
 
@@ -478,7 +496,7 @@ export async function composeFollowUps(
   if (first.kind === 'ok') return first.value;
   // An abstain is the model saying it has nothing to ask. That is a legal
   // answer and the second arm must not go around it.
-  if (first.kind === 'abstain') return [];
+  if (first.kind === 'abstain' || first.late) return [];
   const answerOnly = `${about}Answer:\n${answer}`;
   return valueOrNull(await runJob(cfg, 'follow-up', system, answerOnly, check)) ?? [];
 }

@@ -79,7 +79,7 @@ describe('probeLine', () => {
 describe('a call that could not reach the server', () => {
   test('points at the settings', () => {
     expect(modelFailureLine('net::ERR_CONNECTION_REFUSED')).toBe(
-      'The model did not answer. net::ERR_CONNECTION_REFUSED Check the server in keep-writing’s settings, or turn AI questions off.',
+      'The model did not answer. net::ERR_CONNECTION_REFUSED. Check the server in keep-writing’s settings, or turn AI questions off.',
     );
     expect(modelFailureLine('timeout after 30000 ms')).toContain('Check the server in keep-writing’s settings');
   });

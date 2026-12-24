@@ -1,3 +1,31 @@
+# 0.12.0
+
+- When you ask for a follow-up, you can write on while the model works. No list opens by itself. Until now, a list opened when the questions came, and the letters that you typed at that moment went into its search box.
+- A message says when the questions are ready. They wait until you pick one, let them go, or close Obsidian. On a computer, the status bar shows that they wait.
+- **Show the questions you asked for** is a new command. It works from any note. Pick a question, and it goes into the daily note that it was made for.
+- Escape closes the list and keeps the questions. Until now they were lost, and seeing them again took a new request.
+- **You can write on at the end of a finished answer.** The End key and a click right of the line now put the cursor in front of the block id. When you go on in the next line, the id moves to its end. Until now your words came behind the id, so it was no id any more: links to the answer found nothing.
+- A slow model gets up to 20 minutes for questions, all tries together. Until now the plugin gave up after 30 seconds, sent the same request again, and did not use the replies that came later.
+- **Stop** is in the message, in the right-click menu, in the list of what you asked for, and in the new command **Stop making questions**. After it, nothing more is sent for that request, and its reply is not used.
+- One request goes out at a time. A second one stands in line. When you stop it there, it is never sent.
+- Each list says which answer it is about. When you changed that answer since, the list says so. When the answer is gone, the question is not asked. Until now it was written with a link to nothing.
+- When you change the server or turn AI questions off, requests under way are stopped. Until now a second request could still go out.
+- The same is true for questions about a selection and about a paragraph that the draw found.
+- The questions that are sent to your server have not changed. One header has: `Connection` is now `close`. Until now, when a connection broke, the app could send a request a second time, also after you stopped it.
+
+Known limits:
+
+- In a note from an older version, words can stand behind a block id. The plugin does not repair this by itself. Move the id to the end of the paragraph. When questions wait for such an answer, picking one gives the answer a new id.
+- With vim keys, `$` puts the cursor on the last letter of the id. `A`, `o` and `$a` write in front of the id. `J` in such a line can leave the id in the middle of the paragraph.
+- A request that was sent cannot be called back. Your server may still work on it for a while after you stop it. The next one can then take longer.
+- Questions that wait are not stored. When you close Obsidian or turn the plugin off, they are gone, and requests under way too. Your answers are in your notes.
+- A phone has no status bar. When you miss the message there, run **Show the questions you asked for**. A phone can also end a request when you leave the app. This was not tested.
+- The lines and headings that the model makes in the form of **Graduate threads to pieces** still have 30 seconds.
+- As before, when a sync tool writes into the daily note in the same moment in which a question is put there, a line from the sync can be lost. In tests that wrote at that moment this happened in 2 of 280 runs.
+- As before, a note can be empty when the app is ended in the instant in which Obsidian writes it. Obsidian's **File recovery** has the earlier text.
+
+Tested in phone emulation. Not tested with a real phone or a real model.
+
 # 0.11.0
 
 - **Take back a graduation** puts the words of a piece back into the daily note, each answer under its question and in its old place. Links to these paragraphs point to the daily note again, and the piece goes to the trash. Run it in the piece or in the daily note, from the command palette or the right-click menu. The message after you graduate also has the button, for 15 seconds.

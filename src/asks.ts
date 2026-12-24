@@ -256,6 +256,32 @@ export interface PickedAnswer {
   nth: number;
 }
 
+/**
+ * Pure: the Ask whose answer carries a block id, or null. Of two that do, as a copy makes them, the one with the
+ * question it had. The id may stand anywhere in the answer: words can be put above the paragraph that got it.
+ *
+ * Until 0.12.0 the End key put the cursor behind the id, and what was typed there made it plain text: `river. ^k1 and more`.
+ * That answer is still known, by its question and the id in its words, when only one answer has both.
+ */
+export function askWithId(markdown: string, id: string, was: Pick<Ask, 'question' | 'sourceRef'>): Ask | null {
+  const lines = markdown.split('\n');
+  const carries = new RegExp(`(?:^|\\s)\\^${id}\\s*$`);
+  const asks = parseAsks(markdown).filter((a) => lines.slice(a.answer.start, a.answer.end).some((l) => carries.test(l)));
+  const whole = twinsOf(asks, was)[0] ?? asks[0];
+  if (whole) return whole;
+  // `^k1x` at the end of a line is an id of another name; `^k1x and more` is one that was typed on.
+  const broken = new RegExp(`(?:^|\\s)\\^${id}(?![A-Za-z0-9-]*\\s*$)`);
+  const known = twinsOf(parseAsks(markdown), was).filter((a) => lines.slice(a.answer.start, a.answer.end).some((l) => broken.test(l)));
+  return known.length === 1 ? known[0] ?? null : null;
+}
+
+/** Pure: whether Obsidian takes it for an id: it stands at the end of a paragraph, and not only at the end of a line. */
+export function idStands(markdown: string, ask: Ask, id: string): boolean {
+  const lines = markdown.split('\n').slice(ask.answer.start, ask.answer.end);
+  const carries = new RegExp(`(?:^|\\s)\\^${id}\\s*$`);
+  return lines.some((l, i) => carries.test(l) && (!lines[i + 1]?.trim() || STARTS_A_BLOCK.test(lines[i + 1] ?? '')));
+}
+
 const plainText = (ask: Ask): string =>
   (ask.firstParagraphText ?? '').split('\n').map((l) => l.replace(/\s+\^[A-Za-z0-9-]+\s*$/, '').trimEnd()).join('\n');
 
@@ -329,6 +355,28 @@ export function keptId(ask: Ask): string | null {
   // Obsidian reads a table right under a line as one block with it, and the id goes after its last row.
   return idBefore((l) => STARTS_A_BLOCK.test(l)) ?? idBefore((l) => STARTS_A_BLOCK.test(l) && !/^\s*\|/.test(l));
 }
+
+/**
+ * Whether the id that ends this line is the one of a kept answer, by the text in the editor. A property that was written a
+ * moment ago may not be in Obsidian's index yet, so the text counts too.
+ */
+export function endsKeptAnswer(app: App, file: TFile, document: string, line: number, id: string): boolean {
+  const ask = askAt(asksIn(app, file, document), line);
+  if (!ask?.firstParagraph || !ask.sourceRef) return false;
+  const properties = /^---\n[\s\S]*?\n---(?:\n|$)/.exec(document)?.[0] ?? '';
+  const answered = ask.answered || properties.includes(`[[${ask.sourceRef}]]`);
+  if (!answered) return false;
+  // One that we make, wherever it stands: words put above a kept paragraph get an id of their own at the next press, and
+  // questions and links can still name the first. Obsidian makes the same form, and there it does no harm either.
+  if (MADE.test(id)) return true;
+  // A name that its owner gave is kept as keptId says, at the end of the first block; but one may be typing below it now.
+  const { start, end } = ask.firstParagraph;
+  const lines = document.split('\n');
+  return line <= end && !lines.slice(start, line).some((l) => /\s\^[A-Za-z0-9-]+\s*$/.test(l)) && !lines.slice(start + 1, line + 1).some((l) => STARTS_A_BLOCK.test(l) && !/^\s*\|/.test(l));
+}
+
+/** An id as `newBlockId` makes it. */
+const MADE = /^[a-z0-9]{6}$/;
 
 export interface AskOptions {
   /** Absolute due date, written as a `due:` line. */

@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { appendAsk, keptId, markAnswered, parseAsks, questionsAbout } from '../src/asks';
+import { appendAsk, askWithId, endsKeptAnswer, idStands, keptId, markAnswered, parseAsks, questionsAbout } from '../src/asks';
 import type { Ask } from '../src/asks';
 import { fakeVault } from './fake-vault';
 
@@ -291,4 +291,33 @@ test('an answer that runs into a table is known by the id after the table', () =
   expect(kept('Things:\n| a | b |\n|---|---|\n| 1 | 2 | ^t1')).toBe('t1');
   expect(kept('Things: ^p1\n| a | b |\n|---|---|\n| 1 | 2 |')).toBe('p1');
   expect(kept('- one\n- two ^mine')).toBeNull();
+});
+
+describe('an answer whose id was made plain text by words typed behind it', () => {
+  const note = (first: string, second: string): string => `> [!ask] which chair?\n> from [[Bank/lab#^b1]]\n\n${first}\n\n> [!ask] ${second}\n> from [[Bank/lab#^b1]]\n\nAnother. ^zzzzzz\n`;
+  const was = { question: 'which chair?', sourceRef: 'Bank/lab#^b1' };
+  test('is known by its Ask and the id in its words', () => {
+    expect(askWithId(note('The green one. ^k1b2c3 and more', 'who phoned?'), 'k1b2c3', was)?.answer.start).toBe(2);
+    expect(askWithId(note('The green one. ^k1b2c3and more', 'who phoned?'), 'k1b2c3', was)?.answer.start).toBe(2);
+  });
+  test('and not when the Ask is another one, the id is not there, or two answers have both', () => {
+    expect(askWithId(note('The green one. ^k1b2c3 and more', 'who phoned?'), 'k1b2c3', { ...was, question: 'who phoned?' })).toBeNull();
+    expect(askWithId(note('The green one.', 'who phoned?'), 'k1b2c3', was)).toBeNull();
+    expect(askWithId(note('The green one. ^k1b2c3x', 'who phoned?'), 'k1b2c3', was)).toBeNull();
+    expect(askWithId(note('One ^k1b2c3 more', 'which chair?').replace('Another. ^zzzzzz', 'Two ^k1b2c3 more'), 'k1b2c3', was)).toBeNull();
+  });
+  test('an id with a line of the same paragraph below it is none either', () => {
+    const stands = (answer: string): boolean => { const text = note(answer, 'who phoned?'); return idStands(text, parseAsks(text)[0]!, 'k1b2c3'); };
+    expect(['One. ^k1b2c3', 'One.\nTwo. ^k1b2c3', 'One. ^k1b2c3\n- a list', 'One. ^k1b2c3\n\nTwo.', 'One. ^k1b2c3\nTwo.', 'One. ^k1b2c3 two.'].map(stands)).toEqual([true, true, true, true, false, false]);
+  });
+});
+
+test('whose id ends a line: the one of a kept answer, also below words that were put above it, and no other', () => {
+  const v = fakeVault({ 'Sittings/a.md': '', 'Bank/lab.md': '- which? ^b1\n' });
+  const ends = (answer: string, id = 'k1b2c3', answers = '[[Bank/lab#^b1]]'): boolean => {
+    const text = `---\nanswers:\n  - "${answers}"\n---\n> [!ask] which?\n> from [[Bank/lab#^b1]]\n\n${answer}\n\n## Closing ^k1b2c3\n`;
+    return endsKeptAnswer(v.app, v.file('Sittings/a.md'), text, text.split('\n').findIndex((l) => l.endsWith(`^${id}`)), id);
+  };
+  expect([ends('One. ^k1b2c3'), ends('Own. ^mine', 'mine'), ends('New.\n\nOne. ^k1b2c3'), ends('- one ^k1b2c3\n- two'), ends('One. ^k1b2c3\n-'), ends('New.\n- one ^k1b2c3'), ends('One. ^abcdef\n\nTwo. ^k1b2c3')]).toEqual([true, true, true, true, true, true, true]);
+  expect([ends('One. ^k1b2c3', 'k1b2c3', '[[Bank/lab#^b2]]'), ends('One.'), ends('One. ^abcdef\n\nTwo. ^mine', 'mine'), ends('One.\n\nTwo. ^mine', 'mine'), ends('- one\n- two ^mine', 'mine')]).toEqual([false, false, false, false, false]);
 });

@@ -21,7 +21,7 @@
 
 import type { App, TFile } from 'obsidian';
 import { normalizePath } from 'obsidian';
-import { answerText, askAt, asksIn, asksOf, findAnswer, insertAsk, headingReason, insertFirstAsk, keptId, markAnswered, parseAsks, pickAnswer, questionsAbout } from './asks';
+import { answerText, askAt, askWithId, idStands, asksIn, asksOf, findAnswer, insertAsk, headingReason, insertFirstAsk, keptId, markAnswered, parseAsks, pickAnswer, questionsAbout } from './asks';
 import type { Ask, AskOptions, FindLine, Marked, PickedAnswer } from './asks';
 import { CUSTOM_BANK, bankJar, bankNotes, drawMany, isBankNote, loadBank, parseBankLine, parseDue, pickBankQuestion, questionAt } from './bank';
 import type { BankQuestion, Drawn, JarCounts } from './bank';
@@ -29,7 +29,7 @@ import { ensureCustomBank } from './bank-authoring';
 import { answeredBy, saysItAnswers } from './links';
 import { NOTE_CHANGED, addressSource } from './blocks';
 import { runClosing } from './closing';
-import { staysWritten } from './note-write';
+import { openView, staysWritten } from './note-write';
 import { CRAFT_LENS, FOLLOW_UP_LENS, INVITATION_LENS, STANCE, lensText } from './lens';
 import { graduate } from './graduation';
 import type { Graduated, PieceChoice } from './graduation';
@@ -142,27 +142,30 @@ export interface Picked {
   document: string;
 }
 
-/** The caller's hold on a Follow-up under way. */
-export interface Turn {
-  /** Aborted, no model call leaves and nothing is offered. The answer is still kept. */
-  signal: AbortSignal;
-  /** Called once the answer is kept, before the model is asked. */
-  kept(): void;
+/**
+ * An answer that is kept, for whoever comes back to it later: minutes later, from another note. It is known by its block
+ * id and its Ask, never by a line. The note is looked up by where `file` is now, so a rename does not lose it.
+ */
+export interface KeptAnswer {
+  file: TFile;
+  id: string;
+  question: string;
+  sourceRef: string;
 }
 
-/** What marking an answer produced: the answer block, and what follows from it. */
-export interface Answered {
-  ref: Ref;
-  /** The Ask as parsed BEFORE marking; `followUps` finds it again by its question. */
-  ask: Ask;
-  /** Follow-up questions bonsai composed, best first. Empty when it had none. */
-  questions: string[];
-  /**
-   * Why there are none, when the reason was the call and not the model. Null
-   * when the model simply had nothing to ask, which is a legal answer.
-   */
-  error: string | null;
+/** The Follow-ups bonsai composed, best first, and the words it read. */
+export interface FollowUps extends Composed<string> {
+  /** The answer as it was sent. By the time questions come the owner can have written on. */
+  read: string;
 }
+
+/** What became of the words that questions were made from. Questions about words that are gone cannot be asked. */
+export type Standing = 'same' | 'changed' | 'gone';
+
+/** What is read when nothing is sent: the model is off, or the owner stopped. */
+const NOTHING: Composed<never> = { questions: [], error: null };
+
+const flat = (text: string): string => text.replace(/\r/g, '');
 
 /** The one fixed Revisit form, for when the model is off or offers nothing. A paragraph is never a dead end. */
 /**
@@ -197,6 +200,9 @@ function isLinked(content: string, picked: PickedAnswer, ref: Ref, source: Ref):
 const SAID = 60;
 
 const EARLIER = ' What you wrote for earlier places is still in the properties of this note.';
+
+/** Pure: said of an answer that is not where it was. It cannot be known which of the three it was. */
+export const goneLine = (file: TFile): string => `The answer is not in ${file.basename} now: it was moved, deleted, or lost its block id.`;
 
 const NO_PIECE_FOLDER = 'Add a folder for your writing in settings first. A Piece goes into one of them.';
 const NO_THREAD = 'Nothing here is answered yet, so there is no thread to graduate.';
@@ -459,16 +465,17 @@ export class Interview {
    * draw, and it seeds an Invitation with no framing at all. Without the model
    * the offer is empty, and the caller shows the fallback.
    */
-  async offerFrom(paragraph: Paragraph, reach: Reach): Promise<RevisitOffer> {
+  async offerFrom(paragraph: Paragraph, reach: Reach, signal?: AbortSignal): Promise<RevisitOffer> {
     const { model } = this.host;
     const { lens: lensOf, composer } = REACHES[reach];
     const lens = lensOf(this.host.settings);
     if (!model.available) return { candidates: [], error: null };
     const asked = await this.askedAbout(paragraph);
+    if (signal?.aborted) return { candidates: [], error: null };
     const composed =
       composer === 'revisit'
-        ? await model.composeRevisit(paragraph.text, paragraph.framing, asked, { stance: stanceOf(this.host.settings), lens })
-        : await model.composeInvitation(paragraph.text, asked, lens);
+        ? await model.composeRevisit(paragraph.text, paragraph.framing, asked, { stance: stanceOf(this.host.settings), lens }, signal)
+        : await model.composeInvitation(paragraph.text, asked, lens, signal);
     return { candidates: composed.questions, error: composed.error };
   }
 
@@ -509,27 +516,56 @@ export class Interview {
    * to keep old prose from pulling the owner back; in use it left them unable
    * to see what they were asked about. The SOURCE is linked either way — that
    * is what stops it coming back. `from` is the place this paragraph was offered
-   * as, when it was one: asked about, it has been returned to.
+   * as, when it was one: asked about, it has been returned to. False when it
+   * refused, and nothing is written.
    */
   async acceptFrom(
     sitting: TFile,
     source: Paragraph,
     candidate: RevisitCandidate,
     from: Found | null = null,
-  ): Promise<void> {
+  ): Promise<boolean> {
+    const into = this.now(sitting);
+    if (!into) {
+      this.surface.notice(`${sitting.basename} is gone, so the question was not asked. Draw again in another daily note.`);
+      return false;
+    }
     let address: { ref: Ref; text: string };
     try {
-      address = await addressSource(this.app, source);
+      const file = this.now(source.file);
+      if (!file) throw new Refused(`${source.file.basename} is gone, so the question was not asked.`);
+      await this.surface.settle(file);
+      address = await addressSource(this.app, { ...source, file });
     } catch (e) {
       this.surface.notice(refusalLine(e));
-      return;
+      return false;
     }
     const { ref, text } = address;
     const opts: AskOptions = { paste: text };
     const due = candidate.dueDays !== undefined ? parseDue(`+${candidate.dueDays}d`, new Date()) : null;
     if (due) opts.due = due;
-    await this.ask(sitting, candidate.question, ref, opts);
+    await this.ask(into, candidate.question, ref, opts);
     if (from) await this.take(from);
+    return true;
+  }
+
+  /** Whether a paragraph can still be asked about as it was offered. The words are its address, so changed is gone. */
+  async paragraphStands(source: Paragraph): Promise<Standing> {
+    const file = this.now(source.file);
+    if (!file) return 'gone';
+    await this.surface.settle(file);
+    try {
+      await addressSource(this.app, { ...source, file });
+      return 'same';
+    } catch (e) {
+      if (e instanceof Refused) return 'gone';
+      throw e;
+    }
+  }
+
+  /** The note as the vault has it now: after a delete and a restore it is another object. */
+  private now(file: TFile): TFile | null {
+    return this.app.vault.getFileByPath(file.path);
   }
 
   // -------------------------------------------------------------------------
@@ -619,75 +655,102 @@ export class Interview {
   }
 
   /**
-   * Keep the answer the cursor sits in, then go looking for what follows.
+   * Keep the answer the cursor sits in, for a Follow-up. The answer comes back,
+   * and is what `followUps` asks about, at once or when it is its turn.
    *
-   * **An answer already kept is not refused.** Nothing is written, and the
-   * Follow-ups are composed afresh. That is how the owner asks for another question about an
-   * answer: put the cursor in it and run this again, today or next week. It
-   * refused with "This answer is already linked." until 2026-09-17, which made
-   * the Follow-up reachable exactly once, in the seconds after marking, and
-   * never again if the chooser was dismissed.
+   * **An answer already kept is not refused.** Nothing is written. That is how
+   * the owner asks for another question about an answer: put the cursor in it
+   * and run this again, today or next week. It refused with "This answer is
+   * already linked." until 2026-09-17, which made the Follow-up reachable
+   * exactly once.
    *
-   * Null when nothing was marked. Every refusal is one line the owner reads.
+   * Null when nothing was kept. Every refusal is one line the owner reads.
    */
-  async markAt(picked: Picked, turn?: Turn): Promise<Answered | null> {
+  async mark(picked: Picked): Promise<KeptAnswer | null> {
     const kept = await this.keep(picked);
-    if (!kept) return null;
-    const { ref, ask } = kept;
-    turn?.kept();
-    const followed = await this.followUps(picked.file, ask, ref, [], turn?.signal);
-    if (turn?.signal.aborted) return null;
-    return { ref, ask, questions: followed.questions, error: followed.error };
+    if (!kept?.ref.blockId) return null;
+    return { file: picked.file, id: kept.ref.blockId, question: kept.ask.question, sourceRef: kept.ask.sourceRef };
   }
 
-  /**
-   * Different Follow-ups for an answer already marked. `offered` is what the
-   * chooser showed; it joins the asked set, so none of it can come back.
-   * Nothing is written: the offer lives in the modal, which hands it back.
-   */
-  moreFollowUps(file: TFile, answered: Answered, offered: string[], signal?: AbortSignal): Promise<Composed<string>> {
-    return this.followUps(file, answered.ask, answered.ref, offered, signal);
+  /** Whether the line is in this very answer, read from the text in the editor. */
+  isIn(answer: KeptAnswer, picked: Picked): boolean {
+    if (picked.file.path !== answer.file.path) return false;
+    const ask = askWithId(picked.document, answer.id, answer);
+    return !!ask && ask.callout.start <= picked.line && picked.line < ask.answer.end;
   }
 
   /**
    * Follow-up questions bonsai composes from an answer, given the question it
-   * answered and every other question this Sitting has already put.
+   * answered and every other question this Sitting has already put. `offered`
+   * is what the owner was shown before; it joins the asked set, so none of it
+   * can come back.
    *
-   * Re-reads and re-parses first. Marking has just written a block id AND an
-   * `answers` property, and a frontmatter write moves every line of the body
-   * below it — by two lines when the property is the note's first. The ranges
-   * on `ask` were parsed before that write, so they no longer point at the
-   * answer. Measured 2026-09-16: handed a stale range, bonsai was shown the
-   * Ask callout and composed a follow-up to the question's own text.
-   *
-   * The answer is found by the id it was just given. Its question is not
-   * enough: asked twice, the first answer was read for the second.
+   * The note is read here and not by the caller, because this can run minutes
+   * after the press. The answer is found by its id: its question is not enough,
+   * since asked twice, the first answer was read for the second. It throws a
+   * Refusal when the answer is not there any more, because "nothing to ask" is
+   * what the model says and nobody asked it.
    */
-  private async followUps(file: TFile, ask: Ask, ref: Ref, offered: string[], signal?: AbortSignal): Promise<Composed<string>> {
+  async followUps(answer: KeptAnswer, offered: string[], signal?: AbortSignal): Promise<FollowUps> {
     const { model } = this.host;
-    if (!model.available) return { questions: [], error: null };
-    const content = await this.app.vault.cachedRead(file);
-    if (signal?.aborted) return { questions: [], error: null };
-    const asks = parseAsks(content);
-    const carries = new RegExp(`\\s\\^${ref.blockId ?? ''}\\s*$`, 'm');
-    const fresh = asks.find((a) => a.sourceRef === ask.sourceRef && a.question === ask.question && carries.test(a.firstParagraphText ?? ''));
-    if (!fresh) return { questions: [], error: null };
-    const answer = answerText(content, fresh);
-    if (!answer) return { questions: [], error: null };
+    if (!model.available) return { ...NOTHING, read: '' };
+    const file = this.now(answer.file);
+    const content = file ? await this.app.vault.cachedRead(file) : '';
+    if (signal?.aborted) return { ...NOTHING, read: '' };
+    const fresh = askWithId(content, answer.id, answer);
+    const read = fresh ? answerText(content, fresh) : '';
+    if (!file || !fresh || !read) throw new Refused(goneLine(answer.file));
     const target = readTarget(this.app, file)?.basename ?? ME_BASENAME;
     // Every other question this Sitting has already put. composeFollowUps
     // adds the one being answered itself.
-    const alsoAsked = asks.map((a) => a.question).filter((q) => q !== ask.question);
+    const alsoAsked = parseAsks(content).map((a) => a.question).filter((q) => q !== fresh.question);
     const isHere = (path: string) => this.app.metadataCache.getFirstLinkpathDest(path, file.path)?.path === file.path;
     const earlier = earlierInThread(content, isHere, fresh);
     const { settings } = this.host;
     const voice = { stance: stanceOf(settings), lens: lensText(settings.followUpLens, FOLLOW_UP_LENS) };
-    return model.composeFollowUps(ask.question, answer, earlier, [...alsoAsked, ...offered], target, voice, signal);
+    return { ...(await model.composeFollowUps(fresh.question, read, earlier, [...alsoAsked, ...offered], target, voice, signal)), read };
   }
 
-  /** Write one of the offered Follow-ups as an Ask, cited to the answer it came from. */
-  async acceptFollowUp(sitting: TFile, question: string, sourceRef: Ref): Promise<void> {
-    await this.ask(sitting, question, sourceRef);
+  /**
+   * The answer as a question can link to it. One whose id was made plain text, by words typed behind it, gets an id again,
+   * as when it is finished: the owner's pick needs one now. What stands in the words stays there.
+   */
+  private async citable(file: TFile, answer: KeptAnswer): Promise<Ref | null> {
+    const content = await this.app.vault.cachedRead(file);
+    const ask = askWithId(content, answer.id, answer);
+    if (!ask || idStands(content, ask, answer.id)) return refOf(file, answer.id);
+    const marked = await markAnswered(this.app, file, ask);
+    if (marked.kind === 'ok') return marked.ref;
+    this.surface.notice(`The question was not asked. ${marked.reason}`);
+    return null;
+  }
+
+  /** What became of an answer since `read` was sent, by the text in its editor when it is open. */
+  async answerStands(answer: KeptAnswer, read: string): Promise<Standing> {
+    const file = this.now(answer.file);
+    if (!file) return 'gone';
+    const content = openView(this.app, file)?.getViewData() ?? (await this.app.vault.cachedRead(file));
+    const ask = askWithId(content, answer.id, answer);
+    if (!ask) return 'gone';
+    return flat(answerText(content, ask)) === flat(read) ? 'same' : 'changed';
+  }
+
+  /**
+   * Write one of the offered Follow-ups as an Ask, cited to the answer it came
+   * from. False when that answer is not there any more: a question that cites
+   * nothing is not written.
+   */
+  async acceptFollowUp(answer: KeptAnswer, question: string): Promise<boolean> {
+    const file = this.now(answer.file);
+    if (file) await this.surface.settle(file);
+    if (!file || (await this.answerStands(answer, '')) === 'gone') {
+      this.surface.notice(`The question was not asked. ${goneLine(answer.file)}`);
+      return false;
+    }
+    const ref = await this.citable(file, answer);
+    if (!ref) return false;
+    await this.ask(file, question, ref);
+    return true;
   }
 
   // -------------------------------------------------------------------------

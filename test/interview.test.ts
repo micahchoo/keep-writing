@@ -11,7 +11,7 @@ import type { Ask } from '../src/asks';
 import type { Composed, Model, RevisitCandidate, SectionText } from '../src/model';
 import { Interview, dayStamp, matchShelf } from '../src/interview';
 import { loadBank } from '../src/bank';
-import type { InterviewHost } from '../src/interview';
+import type { InterviewHost, KeptAnswer, Picked } from '../src/interview';
 import type { Paragraph } from '../src/paragraphs';
 import type { SectionText as Section } from '../src/model';
 import { CRAFT_LENS, FOLLOW_UP_LENS, INVITATION_LENS, STANCE } from '../src/lens';
@@ -88,6 +88,12 @@ const OFF: Model = {
   summarize: async () => ({ questions: [], error: null }),
   suggestHeadings: async () => ({ questions: [], error: null }),
 };
+
+/** Keep an answer and ask what follows, as a press does when nothing stands in line. */
+async function markAt(interview: Interview, picked: Picked) {
+  const answer = await interview.mark(picked);
+  return answer && { answer, ...(await interview.followUps(answer, [])) };
+}
 
 function open(notes: Record<string, string>, model: Model = OFF, hooks: VaultHooks = {}) {
   const v = fakeVault(notes, hooks);
@@ -676,11 +682,11 @@ describe('answering', () => {
   test('the Follow-up is composed with the owner’s Lens and Stance, or the shipped ones', async () => {
     const { model, seen } = recordingModel({ followUps: ['which bone did you weight it to?'] });
     const shipped = open(answered(), model);
-    await shipped.interview.markAt({ file: shipped.v.file(TODAY), line: 8, document: shipped.v.text(TODAY) });
+    await markAt(shipped.interview, { file: shipped.v.file(TODAY), line: 8, document: shipped.v.text(TODAY) });
     const own = open(answered(), model);
     own.host.settings.followUpLens = 'Ask for the next thing they did.';
     own.host.settings.stance = 'You are a patient oral historian.';
-    await own.interview.markAt({ file: own.v.file(TODAY), line: 8, document: own.v.text(TODAY) });
+    await markAt(own.interview, { file: own.v.file(TODAY), line: 8, document: own.v.text(TODAY) });
     expect(seen.followUp.map((f) => [f.lens, f.stance])).toEqual([
       [FOLLOW_UP_LENS, STANCE],
       ['Ask for the next thing they did.', 'You are a patient oral historian.'],
@@ -690,7 +696,7 @@ describe('answering', () => {
   test('marking links the answer at birth, then asks bonsai what follows', async () => {
     const { model, seen } = recordingModel({ followUps: ['which bone did you weight it to?'] });
     const { v, interview, surface } = open(answered(), model);
-    const marked = await interview.markAt({ file: v.file(TODAY), line: 8, document: v.text(TODAY) });
+    const marked = await markAt(interview, { file: v.file(TODAY), line: 8, document: v.text(TODAY) });
 
     expect(surface.notices).toContain('Answer kept, and linked to its question.');
     expect(v.frontmatter(TODAY)['answers']).toEqual(['[[Bank/craft#^b1]]']);
@@ -728,7 +734,7 @@ describe('answering', () => {
       ].join('\n'),
       'Bank/craft.md': '---\nkind: bank\n---\n\n- what broke in the rig? #register/episode ^b1\n',
     }, model);
-    await interview.markAt({ file: v.file(TODAY), line: 13, document: v.text(TODAY) });
+    await markAt(interview, { file: v.file(TODAY), line: 13, document: v.text(TODAY) });
 
     expect(seen.followUp[0]?.question).toBe('which bone did you weight it to?');
     expect(seen.followUp[0]?.earlier).toEqual([{ question: 'what broke in the rig?', answer: ANSWERED }]);
@@ -738,8 +744,8 @@ describe('answering', () => {
     const { model } = recordingModel({ followUps: ['which bone did you weight it to?'] });
     const { v, interview } = open(answered(), model);
     const sitting = v.file(TODAY);
-    const marked = await interview.markAt({ file: sitting, line: 8, document: v.text(TODAY) });
-    await interview.acceptFollowUp(sitting, marked?.questions[0] as string, marked?.ref as NonNullable<typeof marked>['ref']);
+    const marked = await markAt(interview, { file: sitting, line: 8, document: v.text(TODAY) });
+    await interview.acceptFollowUp(marked?.answer as KeptAnswer, marked?.questions[0] as string);
 
     const id = /\^([a-z0-9]{6})/.exec(v.text(TODAY))?.[1];
     expect(v.text(TODAY)).toContain('> [!ask] which bone did you weight it to?');
@@ -748,7 +754,7 @@ describe('answering', () => {
 
   test('with the model off, marking still links the answer and asks nothing', async () => {
     const { v, interview } = open(answered());
-    const marked = await interview.markAt({ file: v.file(TODAY), line: 8, document: v.text(TODAY) });
+    const marked = await markAt(interview, { file: v.file(TODAY), line: 8, document: v.text(TODAY) });
     expect(v.frontmatter(TODAY)['answers']).toEqual(['[[Bank/craft#^b1]]']);
     expect(marked?.questions).toEqual([]);
   });
@@ -776,7 +782,7 @@ describe('answering', () => {
       'Bank/closing.md':
         '---\nkind: bank\n---\n\n- where should we pick up? #register/intention #role/bookmark ^bm1\n',
     });
-    await interview.markAt({ file: v.file(TODAY), line: 9, document: v.text(TODAY) });
+    await markAt(interview, { file: v.file(TODAY), line: 9, document: v.text(TODAY) });
     expect((v.frontmatter(TODAY)['return-to'] as string[])[0]).toMatch(/^\[\[Sittings\/2026-09-15#\^[a-z0-9]{6}\|With the hips\./);
   });
 
@@ -786,14 +792,14 @@ describe('answering', () => {
   describe('every way marking refuses', () => {
     test('a note that is not a Sitting refuses, and writes nothing', async () => {
       const { v, interview, surface } = open(answered());
-      expect(await interview.markAt({ file: v.file('Pieces/cities.md'), line: 5, document: v.text('Pieces/cities.md') })).toBeNull();
+      expect(await markAt(interview, { file: v.file('Pieces/cities.md'), line: 5, document: v.text('Pieces/cities.md') })).toBeNull();
       expect(surface.notices).toEqual(['Open the daily note that holds the answer first.']);
       expect(v.writes).toHaveLength(0);
     });
 
     test('a line under no Ask refuses, and writes nothing', async () => {
       const { v, interview, surface } = open(answered());
-      expect(await interview.markAt({ file: v.file(TODAY), line: 3, document: v.text(TODAY) })).toBeNull();
+      expect(await markAt(interview, { file: v.file(TODAY), line: 3, document: v.text(TODAY) })).toBeNull();
       expect(surface.notices).toEqual(['Put the cursor in an answer, or on its question, then try again.']);
       expect(v.writes).toHaveLength(0);
     });
@@ -804,12 +810,12 @@ describe('answering', () => {
     test('an answer already linked is marked again, writes nothing, and composes afresh', async () => {
       const { model, seen } = recordingModel({ followUps: ['which bone did you weight it to?'] });
       const { v, interview, surface } = open(answered(), model);
-      await interview.markAt({ file: v.file(TODAY), line: 8, document: v.text(TODAY) });
+      await markAt(interview, { file: v.file(TODAY), line: 8, document: v.text(TODAY) });
       const before = v.text(TODAY);
       // The frontmatter write moved every body line down; find the answer again.
       const moved = (parseAsks(v.text(TODAY))[0] as Ask).firstParagraph?.start as number;
 
-      const again = await interview.markAt({ file: v.file(TODAY), line: moved, document: v.text(TODAY) });
+      const again = await markAt(interview, { file: v.file(TODAY), line: moved, document: v.text(TODAY) });
 
       expect(again?.questions).toEqual(['which bone did you weight it to?']);
       expect(seen.followUp).toHaveLength(2);
@@ -828,10 +834,10 @@ describe('answering', () => {
     test('asking for different Follow-ups measures them against what was offered', async () => {
       const { model, seen } = recordingModel({ followUps: ['what did the hips do?'] });
       const { v, interview } = open(answered(), model);
-      const marked = await interview.markAt({ file: v.file(TODAY), line: 8, document: v.text(TODAY) });
+      const marked = await markAt(interview, { file: v.file(TODAY), line: 8, document: v.text(TODAY) });
       const before = v.text(TODAY);
 
-      const more = await interview.moreFollowUps(v.file(TODAY), marked as NonNullable<typeof marked>, ['which bone?']);
+      const more = await interview.followUps(marked?.answer as KeptAnswer, ['which bone?']);
 
       expect(more.questions).toEqual(['what did the hips do?']);
       // Found by its question after the frontmatter write moved it.
@@ -843,7 +849,7 @@ describe('answering', () => {
     // markAnswered hands back the reason; this is the Surface saying it.
     test('an Ask with nothing written under it refuses in the owner’s words', async () => {
       const { v, interview, surface } = open(answered());
-      expect(await interview.markAt({ file: v.file(TODAY), line: 12, document: v.text(TODAY) })).toBeNull();
+      expect(await markAt(interview, { file: v.file(TODAY), line: 12, document: v.text(TODAY) })).toBeNull();
       expect(surface.notices).toEqual(['Nothing is written under this question yet. It stays open.']);
       expect(v.writes).toHaveLength(0);
     });
@@ -899,7 +905,7 @@ describe('finishing', () => {
     const { model } = recordingModel({ followUps: ['which key?'] });
     const { v, interview } = open(day(...Q1, 'A brass key.'), model);
     await interview.finish(at(v, 'A brass key.'));
-    expect((await interview.markAt(at(v, 'A brass key.')))?.questions).toEqual(['which key?']);
+    expect((await markAt(interview, at(v, 'A brass key.')))?.questions).toEqual(['which key?']);
   });
 
   test('the closing question still leaves its place, with no model call', async () => {
@@ -1015,8 +1021,8 @@ describe('finishing', () => {
   test('of one question asked twice, a follow-up reads the answer it was asked about', async () => {
     const { model, seen } = recordingModel({ followUps: ['which?'] });
     const { v, interview } = open(day(...Q1, 'Chair', '', ...Q1, 'Lamp'), model);
-    await interview.markAt(at(v, 'Lamp'));
-    await interview.markAt(at(v, 'Chair'));
+    await markAt(interview, at(v, 'Lamp'));
+    await markAt(interview, at(v, 'Chair'));
     expect(seen.followUp.map((f) => f.answer)).toEqual(['Lamp', 'Chair']);
   });
 
@@ -1024,8 +1030,9 @@ describe('finishing', () => {
     const { model, seen } = recordingModel({ followUps: ['which key?'] });
     const { v, interview, surface } = open(day(...Q1, 'A brass key.'), model);
     const stop = new AbortController();
-    const asked = await interview.markAt(at(v, 'A brass key.'), { signal: stop.signal, kept: () => stop.abort() });
-    expect(asked).toBeNull();
+    const answer = await interview.mark(at(v, 'A brass key.'));
+    stop.abort();
+    expect((await interview.followUps(answer as KeptAnswer, [], stop.signal)).questions).toEqual([]);
     expect(surface.notices).toEqual([KEPT]);
     expect(seen.followUp).toHaveLength(0);
   });
@@ -1173,14 +1180,14 @@ describe('why nothing was composed', () => {
   test('marking an answer carries the reason too', async () => {
     const { model } = recordingModel({ error: FAILURE });
     const { v, interview } = open(sitting(), model);
-    const marked = await interview.markAt({ file: v.file(TODAY), line: 8, document: v.text(TODAY) });
+    const marked = await markAt(interview, { file: v.file(TODAY), line: 8, document: v.text(TODAY) });
     expect(marked?.questions).toEqual([]);
     expect(marked?.error).toBe(FAILURE);
   });
 
   test('with the model off, nothing composed is nothing wrong', async () => {
     const { v, interview } = open(sitting());
-    const marked = await interview.markAt({ file: v.file(TODAY), line: 8, document: v.text(TODAY) });
+    const marked = await markAt(interview, { file: v.file(TODAY), line: 8, document: v.text(TODAY) });
     expect(marked?.questions).toEqual([]);
     expect(marked?.error).toBeNull();
   });

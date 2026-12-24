@@ -1,6 +1,7 @@
 // The `obsidian` package ships types only; give bun a runtime shape for the
 // few values modules import at runtime (Notice). Pure functions under test
 // never touch it.
+import { StateField } from '@codemirror/state';
 import { plugin } from 'bun';
 import { mock } from 'bun:test';
 // The library Obsidian parses properties with, so what is broken there is broken here.
@@ -42,6 +43,7 @@ mock.module('obsidian', () => ({
   TextAreaComponent: class {},
   ExtraButtonComponent: class {},
   MarkdownView: class {},
+  editorInfoField: StateField.define({ create: () => ({}), update: (v) => v }),
   // Desktop unless a test says otherwise; main.ts reads this to go flat.
   Platform: { isDesktop: true, isMobile: false, isDesktopApp: true, isMobileApp: false, isPhone: false, isTablet: false },
   TFile: class {},

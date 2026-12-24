@@ -152,7 +152,7 @@ describe('the API key', () => {
 
   test('no key configured: no Authorization header at all', async () => {
     await composeFollowUps(cfg(), 'q?', ANSWER, [], [], 'me', FOLLOW_UP_VOICE);
-    expect(Object.keys(seen.headers)).toEqual(['Content-Type']);
+    expect(Object.keys(seen.headers)).toEqual(['Content-Type', 'Connection']);
   });
 
   test('an empty or blank key is no key', async () => {

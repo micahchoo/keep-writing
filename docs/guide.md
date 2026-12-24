@@ -163,7 +163,7 @@ On a day with `about`, a place left on an earlier day about the same note comes 
 
 ## The three model jobs
 
-One call each, JSON out, one retry, then it gives up quietly. Every call runs at temperature 0 except the Follow-up, which is sampled so that marking again finds other questions.
+JSON out. One request is enough when the reply can be used. When it cannot, the plugin asks again: at most four requests for follow-ups, and two for any other questions. When the server fails, follow-ups are asked for once more, and other questions are not. All of this together gets 20 minutes. Then nothing more is sent, and a message says so. Every call runs at temperature 0 except the Follow-up, which is sampled so that marking again finds other questions.
 
 - **Follow-up** — reads the question and your whole answer, offers up to three next questions. Candidates that hand your answer back, re-ask what you just answered, or refer to the conversation are dropped in code before you see them.
 - **Revisit** — for a paragraph you pointed at. Reads it with one line of framing (`in 2021, in "Koramangala"`) and asks about it.
@@ -171,7 +171,7 @@ One call each, JSON out, one retry, then it gives up quietly. Every call runs at
 
 Given the same list about georeferencing a map in QGIS, the Revisit asked *"what specific data layer did you align the PNG against?"* and the Invitation asked *"what does it cost to make a thing fit the map it was never drawn for?"*
 
-![Three follow-up questions composed from one answer about a door handle: what the owner did with it, which key still fits it, and what the flat looked like in the rain.](https://raw.githubusercontent.com/micahchoo/keep-writing/main/docs/img/followup.png)
+![The list of follow-up questions about an answer on a door handle: the first words of the answer, three questions about the handle, the keys and the flat, then Different questions, Let these go, and a line that says how long the questions wait.](https://raw.githubusercontent.com/micahchoo/keep-writing/main/docs/img/followup.png)
 
 The model abstaining is a legal answer and is never worked around. Calls are logged to the developer console under `[keep-writing]` — the job, how long it took and how it ended, never the request or your key.
 
@@ -255,7 +255,7 @@ The plugin never writes a sentence into your notes that you did not type. Its en
 
 The paragraph a question came from is never written, not even an id. A paragraph without one is linked by an address computed from its words (`[[note#^kw-3f9a1c]]`). The link works and shows in backlinks; it opens the note at the top rather than at the paragraph. Edit the paragraph and it counts as a new one.
 
-There is no code path that inserts, edits or rewords prose. The body of a note is yours. Nothing is written without you picking it first, and Escape always means no.
+There is no code path that inserts, edits or rewords prose. The body of a note is yours. Nothing is written without you picking it first, and Escape writes nothing.
 
 
 ## Finish for now
@@ -266,17 +266,33 @@ When you have written enough, put the cursor in the answer, or on its question, 
 - If the closing question is the one you answered, the answer becomes the place your next sitting can start from.
 - On an answer that is already kept, it says so and leaves the answer as it is.
 - With nothing written, it says so, and the question stays open.
-- If a follow-up is still being composed, finishing stops it. The list of questions does not open.
+- If follow-ups for this answer are still being made, finishing stops them. Follow-ups for other answers go on, and questions that wait already stay.
 - A heading ends an answer. Words below a heading, or an answer that starts with one, cannot be kept until you put a line of words above it. The message says so.
 - If another device changes the note in the same moment, your answer is found again by its question and its words. If that is not certain, the message asks you to try again.
 
-You can keep typing in a finished answer. The link stays with it.
+You can keep typing in a finished answer. The link stays with it, because the block id stays behind your last words: the End key, or a click right of the line, puts the cursor in front of the id. When you press Enter and go on in the next line, the id moves there. After an empty line a new paragraph begins, and the id stays with the first one. The arrow keys still go through the id, so you can change it or delete it.
+
+Until 0.12.0, words typed at the end of the line came behind the id, and links to the answer then found nothing. The plugin does not repair such notes by itself. Put the id back at the end of the paragraph.
 
 With AI questions off, the right-click menu shows only **Finish for now**, because a follow-up needs the model. The command **Mark this answer done, and follow up** stays in the palette, so a hotkey you gave it still keeps the answer.
 
+## Write on while the model works
+
+A model on your own computer can take seconds or minutes. You do not have to wait for it. When you ask for a follow-up, or for questions about a paragraph, a message says that they are being made. Close the note, open another one, write.
+
+- **Nothing opens by itself.** When the questions are ready, a message says so for 12 seconds. On a computer, the status bar then says **Questions wait** for as long as they do.
+- **See them when you want.** Click the status bar, or run **Show the questions you asked for**, from any note. With one set you get the list, and with more you get a row for each. Escape closes the list, and the questions still wait.
+- **Different questions** in the list of follow-ups asks again and leaves out the ones you saw. The old ones stay until others come. **Let these go** drops them.
+- **One at a time.** Ask about a second answer, and it stands in line until the first has come.
+- **Stop** is in the first message, in the right-click menu of the answer, in the list of what you asked for, and in the command **Stop making questions**. After it nothing more is sent for this request, and the reply is not used. It cannot call back what it sent: your server may still work on it for a while.
+- **When your answer has changed** since the model read it, the list says so. When the answer is gone, its questions cannot be asked. They can again when the answer is back. When words stand behind its block id, so that it is no id any more, the answer gets a new one as you pick a question.
+- **They are not stored.** Questions that wait, and requests under way, are gone when you close Obsidian or turn the plugin off. Your answer is in the note, so you can ask again.
+
+A question you pick goes into the daily note it was made for, also when you are in another note.
+
 ## Ask for a follow-up later
 
-Follow-ups live in the chooser that shows them. Press Escape and they are gone. To get new ones, put the cursor back in the answer and run **Mark this answer done, and follow up** again. This also works on an answer you finished without one, on any later day. In the right-click menu of a kept answer it is called **Ask a follow-up**. The link is already there, so nothing is written twice, and the model composes fresh questions.
+Put the cursor back in the answer and run **Mark this answer done, and follow up** again. When questions for this answer wait, you see them. When none wait, the model makes new ones. This also works on an answer you finished without one, on any later day. In the right-click menu of a kept answer it is called **Ask a follow-up**. The link is already there, so nothing is written twice.
 
 To take back a mark, delete the entry from the note's `answers` property. The source then comes back into the draw.
 

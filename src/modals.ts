@@ -29,6 +29,12 @@ export interface Choice<T> {
   sticky?: boolean;
 }
 
+/** Lines around a list: what it is about, above it, and what becomes of it, below. */
+export interface Around {
+  head?: string[];
+  foot?: string;
+}
+
 /**
  * Pick one of these, or press Escape. Escape is the only "no" the interview
  * needs: before this, refusing a drawn source meant a `skipped` set that lived
@@ -41,9 +47,34 @@ export class ChoiceModal<T> extends SuggestModal<Choice<T>> {
     private choices: Choice<T>[],
     placeholder: string,
     private picked: (value: T) => void,
+    private around: Around = {},
   ) {
     super(app);
     this.setPlaceholder(placeholder);
+  }
+
+  /** Obsidian has no word for this. */
+  onScreen = false;
+
+  override onClose(): void {
+    super.onClose();
+    this.onScreen = false;
+  }
+
+  override onOpen(): void {
+    void super.onOpen();
+    this.onScreen = true;
+    const { head = [], foot } = this.around;
+    const above = createDiv({ cls: 'kw-around' });
+    for (const text of head) above.createDiv({ text });
+    if (head.length) this.resultContainerEl.before(above);
+    if (foot) this.resultContainerEl.after(createDiv({ text: foot, cls: 'kw-around' }));
+  }
+
+  /** The Enter that opened this list, still held down, is not a choice from it. */
+  override selectSuggestion(choice: Choice<T>, evt: MouseEvent | KeyboardEvent): void {
+    if ('repeat' in evt && evt.repeat) return;
+    super.selectSuggestion(choice, evt);
   }
 
   getSuggestions(query: string): Choice<T>[] {
@@ -169,6 +200,9 @@ export function choose<T>(
   choices: Choice<T>[],
   placeholder: string,
   picked: (value: T) => void,
-): void {
-  new ChoiceModal(app, choices, placeholder, picked).open();
+  around?: Around,
+): ChoiceModal<T> {
+  const list = new ChoiceModal(app, choices, placeholder, picked, around);
+  list.open();
+  return list;
 }
