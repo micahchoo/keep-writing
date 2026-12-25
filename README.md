@@ -22,6 +22,7 @@ A blank page stops you; a question doesn't. keep-writing puts one into your dail
 - **Asks you on another day.** Some questions come too early. Give one a day, in words such as “in 3 weeks” or “12 march”, and it opens your daily note then. One comes back with each new note, so nothing piles up while you are away. Works without AI.
 - **Gives you an old text to read again.** One of your own, three weeks old or older, without its name and its date, so that you can read it as if somebody else had written it. From there, one press leads to writing about it. Works without AI.
 - **Lets you answer again.** A year later you would answer it otherwise. The question goes into today's note, with your old answer folded in it, closed until you open it. Both answers stay as you wrote them. Works without AI.
+- **Shows a thread across days.** You answered one question in March, a follow-up in May, and the first question again a year later. One command puts all of that on one page, in the order of the days, from whichever of those notes you are in. It changes no note. Works without AI.
 - **Opens where you stopped.** Leave a place to return to, with one press or in your own words, in any note. The next time you open today's note it offers that place: go there, later, or drop it. Works without AI.
 - **Links every answer** to the question that caused it, which is what stops a question coming back once you have answered it.
 - **Grows pieces out of days.** A question and its follow-ups can leave the daily note and become a piece of its own, with every link following the words. Changed your mind, today or next year? Take it back: the words return to their place under their questions, with all that you wrote in the piece since.
@@ -69,6 +70,7 @@ On the editor's right-click menu under **keep-writing**, and in the command pale
 | **Ask me this on another day** | With the cursor on a question that has nothing under it. Pick a day or type one. The question opens your daily note on that day. |
 | **Read an old text again** | Shows one old text of yours. Ask the person who wrote it something, take another text, or see where it is from. Reading changes nothing. It is in the draw too. |
 | **Answer this question again** | With the cursor in an old answer. Asks the same question in today's note, with what you wrote before folded in it. |
+| **Read this thread across days** | With the cursor in a question, an answer, or a line of a bank. Shows each answer to that question and to the questions that grew from it, from the first day to the last. **Answer it again today** goes on from there. |
 | **Leave a place to return to** | Keeps where you are, in any note. **Leave a place, in your own words** lets you say what to come back to. |
 | **Return to the place you left** | Shows the place that waits, whenever you want it. |
 | **Ask about the selection** | Highlight text in **any** note and be asked about it. The question lands in today's note. |
@@ -83,7 +85,7 @@ On the editor's right-click menu under **keep-writing**, and in the command pale
 
 ## On a phone
 
-Where the editor menu opens on a phone, its keep-writing actions are listed flat, because a submenu wants a hover. The quickest way in is the toolbar: in Settings → Toolbar, add **keep-writing: Draw a question**, **keep-writing: Finish for now** and **keep-writing: Leave a place to return to**. Finish has a check mark and Leave a place has a bookmark. **Mark this answer done, and follow up** has a speech bubble with an arrow. A phone has no status bar, so add **keep-writing: Show the questions you asked for** too, with its two speech bubbles. **keep-writing: Show the questions you left open** has a dashed bubble, **keep-writing: Collect questions from your old notes** has lines of text with a magnifying glass, **keep-writing: Ask me this on another day** has a calendar with a clock, **keep-writing: Read an old text again** has an open book, and **keep-writing: Answer this question again** has two arrows in a ring.
+Where the editor menu opens on a phone, its keep-writing actions are listed flat, because a submenu wants a hover. The quickest way in is the toolbar: in Settings → Toolbar, add **keep-writing: Draw a question**, **keep-writing: Finish for now** and **keep-writing: Leave a place to return to**. Finish has a check mark and Leave a place has a bookmark. **Mark this answer done, and follow up** has a speech bubble with an arrow. A phone has no status bar, so add **keep-writing: Show the questions you asked for** too, with its two speech bubbles. **keep-writing: Show the questions you left open** has a dashed bubble, **keep-writing: Collect questions from your old notes** has lines of text with a magnifying glass, **keep-writing: Ask me this on another day** has a calendar with a clock, **keep-writing: Read an old text again** has an open book, **keep-writing: Answer this question again** has two arrows in a ring, and **keep-writing: Read this thread across days** has a calendar with bars.
 
 ## Settings
 
@@ -112,7 +114,7 @@ To import a finished bank or get instructions for your agent, see [Choose, impor
 
 ## More
 
-The [guide](docs/guide.md) covers where questions come from and how the bank is built, collecting questions from your old notes, spending a day on one note, asking a question on another day, reading an old text again, answering a question again, picking up where you stopped, how the three model jobs differ, how to change how it asks, and how to read your vault in graph view.
+The [guide](docs/guide.md) covers where questions come from and how the bank is built, collecting questions from your old notes, spending a day on one note, asking a question on another day, reading an old text again, answering a question again, reading a thread across days, picking up where you stopped, how the three model jobs differ, how to change how it asks, and how to read your vault in graph view.
 
 ## Licence
 

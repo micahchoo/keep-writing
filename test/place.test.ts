@@ -354,4 +354,16 @@ describe('when it is offered', () => {
     expect(isTodaysNote(v.app, file('Sittings/2026-03-04.md', now), 'Sittings', now)).toBe(false);
     expect(isTodaysNote(v.app, file('Shed/x.md', now), 'Sittings', now)).toBe(false);
   });
+  test('a note without a day in its name is not today\'s where the others have one: it can be an old day that was renamed', () => {
+    const v = fakeVault({ 'Sittings/2026-03-03.md': 'Rain.', 'Sittings/new name.md': 'Fog.' });
+    const made = { ...v.file('Sittings/new name.md'), stat: { ctime: now.getTime() } } as never;
+    expect(isTodaysNote(v.app, made, 'Sittings', now)).toBe(false);
+  });
+  test('a day in the form that the Daily notes plugin is set to counts', () => {
+    const v = fakeVault({ 'Sittings/5 March 2026.md': 'Rain.', 'Sittings/4 March 2026.md': 'Fog.' });
+    Object.assign(v.app, { internalPlugins: { getPluginById: (id: string) => (id === 'daily-notes' ? { enabled: true, instance: { options: { folder: 'Sittings', format: 'D MMMM YYYY' } } } : null) } });
+    const made = (path: string) => ({ ...v.file(path), stat: { ctime: now.getTime() } }) as never;
+    expect(isTodaysNote(v.app, made('Sittings/5 March 2026.md'), 'Sittings', now)).toBe(true);
+    expect(isTodaysNote(v.app, made('Sittings/4 March 2026.md'), 'Sittings', now)).toBe(false);
+  });
 });

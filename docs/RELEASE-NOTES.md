@@ -1,3 +1,24 @@
+# 0.18.0
+
+- **Read this thread across days** is a new command. You answered a question in March, a follow-up in May, and the same question again a year later. Until now you saw them one day at a time. Now they stand on one page, from the first day to the last, each with its day and its note.
+- Run it with the cursor in a question, in an answer, or on a line of a question bank. From each of them you get the same page. It works in a piece and in reading view too.
+- Only what the links say is in a thread. Nothing is guessed from similar words.
+- When you deleted a note, the page shows the copy of its answer that a later question has, and says that it is a copy.
+- **Answer it again today** goes on from the answer you came from, in today's note. Reading changes no note. It works without AI, and nothing is sent.
+- **Ask my own…**, **Answer this question again** and a question from **Collect questions from your old notes** now bring an old answer that you never finished. Until now, only finished answers came along.
+- A daily note that lost the day in its name is no longer taken for today's note. Until now, a question could go into it when its file was made today, as every file is on a new device. Where none of your daily notes has a day in its name, a note that was made today still counts.
+
+Known limits:
+
+- The page shows the notes as they were when you opened it. Open it again to see what changed.
+- When you change a paragraph that has no id, the questions about it no longer lead to it.
+- When you delete an answer and no later question has a copy of it, the follow-ups to it are a thread of their own.
+- Pictures are named, not shown.
+- Letters that a keyboard puts together, as for Chinese or on many phones, are not held back in the first moment after you choose a question. They can still go to the top of the note.
+- When a sync writes a note in the very moment in which Obsidian saves it, a line from that sync can be lost. This occurs in Obsidian without the plugin too.
+
+Tested in phone emulation. Not tested with a real phone or with a real screen reader.
+
 # 0.17.0
 
 - **Collect questions from your old notes** is a new command. "Why did I stop drawing?" You asked yourself that in a daily note two years ago, and forgot it. The plugin now finds such questions and shows them to you, three at a time, each with its day and the words around it.

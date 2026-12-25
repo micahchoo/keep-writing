@@ -5,7 +5,8 @@
 // answers stand beside each other also when the old note is changed, moved or gone; the link leads to the old one, whose
 // backlinks lead here. The old note is only read.
 //
-// Pure but for `answersBefore`, which finds them by the `answers` links that Obsidian has in its index.
+// Pure but for `answersBefore`, which finds them by the links that Obsidian has in its index: those of the property `answers`,
+// and those of the questions themselves.
 
 import type { App, TFile } from 'obsidian';
 import { foldTitle, headingLines, standingAsks } from './asks';
@@ -76,7 +77,7 @@ function idIn(lines: string[], first: string): string {
 }
 
 /** What stands under the question in a piece, where it is a heading. */
-function underHeading(text: string, question: string): string[] | null {
+export function underHeading(text: string, question: string): string[] | null {
   const lines = text.replace(/\r/g, '').split('\n');
   const is = headingLines(lines);
   const levelOf = (line: string): number => line.search(/\s/);
@@ -92,9 +93,16 @@ export async function answersBefore(app: App, { sittingsFolder, bankFolder }: { 
   const dayOf = dayIn(app, sittingsFolder);
   const isBank = q.key?.startsWith(`${bankFolder}/`) === true;
   const out: AnswerBefore[] = [];
+  // Until 0.18.0 an answer that was never finished was not found: no property names it, and only its question has the link.
+  const asks = (file: TFile): boolean => q.source.blockId !== undefined && isSitting(file, sittingsFolder)
+    && !!app.metadataCache.getFileCache(file)?.links?.some(({ link }) => {
+      const ref = link.endsWith(`#^${q.source.blockId ?? ''}`) ? parseRef(link) : null;
+      return ref !== null && keyOfRef(app, ref, file.path) === q.key;
+    });
+  const saysAnswer = (file: TFile): boolean => q.key !== null && answeredKeys(app, file).includes(q.key);
   const notes = app.vault.getMarkdownFiles()
     .filter((file) => file.path !== into.path && (file.path === pointed?.file.path
-      || (q.key !== null && !isCopyName(file.basename) && !isTemplate(app, file.path) && answeredKeys(app, file).includes(q.key))))
+      || (q.key !== null && !isCopyName(file.basename) && !isTemplate(app, file.path) && (saysAnswer(file) || asks(file)))))
     .map((file) => {
       const isDay = isSitting(file, sittingsFolder);
       const said: unknown = app.metadataCache.getFileCache(file)?.frontmatter?.['date'];
@@ -106,7 +114,7 @@ export async function answersBefore(app: App, { sittingsFolder, bankFolder }: { 
     // A daily note in folders of years and months has a name that says nothing: 05.
     const name = !isDay || /\d{4}|\D{4}/.test(file.basename) ? file.basename : day;
     const noteOnly: AnswerBefore = { ref: refOf(file), name, day, words: '', isPointed };
-    if (isBank && !isPointed && out.filter((a) => a.words).length >= WITH_WORDS) {
+    if (isBank && !isPointed && saysAnswer(file) && out.filter((a) => a.words).length >= WITH_WORDS) {
       out.push(noteOnly);
       continue;
     }

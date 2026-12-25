@@ -108,6 +108,8 @@ export interface BlockText {
   id: string;
   /** First line of the block, 0-based. */
   line: number;
+  /** Its last line. */
+  last: number;
   /** The block, its id and any list marker stripped. Never empty. */
   text: string;
 }
@@ -124,18 +126,21 @@ export interface BlockText {
  * text is empty once stripped is dropped, which is what both callers did.
  */
 export async function blockTexts(app: App, file: TFile): Promise<BlockText[]> {
+  const cache = app.metadataCache.getFileCache(file);
+  return Object.keys(cache?.blocks ?? {}).length === 0 ? [] : withIds(cache, (await app.vault.cachedRead(file)).split('\n'));
+}
+
+function withIds(cache: CachedMetadata | null, lines: string[]): BlockText[] {
   // Entries rather than keys: indexing a Record back by its own key is three
   // lookups the compiler cannot prove safe, so it took three `!` to say what
   // Object.entries already knows.
-  const entries = Object.entries(app.metadataCache.getFileCache(file)?.blocks ?? {});
-  if (entries.length === 0) return [];
+  const entries = Object.entries(cache?.blocks ?? {});
   entries.sort(([, a], [, b]) => a.position.start.line - b.position.start.line);
-  const lines = (await app.vault.cachedRead(file)).split('\n');
   const out: BlockText[] = [];
   for (const [id, block] of entries) {
     const { start, end } = block.position;
     const text = stripBlockDecoration(lines.slice(start.line, end.line + 1).join('\n'));
-    if (text) out.push({ id, line: start.line, text });
+    if (text) out.push({ id, line: start.line, last: end.line, text });
   }
   return out;
 }
@@ -174,16 +179,20 @@ export function isVirtual(cache: CachedMetadata | null, id: string): boolean {
  */
 export async function paragraphTexts(app: App, file: TFile): Promise<BlockText[]> {
   const cache = app.metadataCache.getFileCache(file);
+  return cache ? blocksOf(cache, await app.vault.cachedRead(file)) : [];
+}
+
+/** Pure: the same of a text and the index of that very text. Every id of a paragraph is made here, so a question finds what it was asked about. */
+export function blocksOf(cache: CachedMetadata, text: string): BlockText[] {
+  const lines = text.split('\n');
   const bare = [
-    ...(cache?.sections ?? []).filter((s) => (s.type === 'paragraph' || s.type === 'heading') && !s.id),
-    ...(cache?.listItems ?? []).filter((i) => !i.id),
+    ...(cache.sections ?? []).filter((s) => (s.type === 'paragraph' || s.type === 'heading') && !s.id),
+    ...(cache.listItems ?? []).filter((i) => !i.id),
   ].map((b) => b.position);
-  if (bare.length === 0) return blockTexts(app, file);
-  const lines = (await app.vault.cachedRead(file)).split('\n');
-  const out = await blockTexts(app, file);
+  const out = withIds(cache, lines);
   for (const { start, end } of bare) {
     const text = stripBlockDecoration(lines.slice(start.line, end.line + 1).join('\n'));
-    if (text) out.push({ id: virtualId(text), line: start.line, text });
+    if (text) out.push({ id: virtualId(text), line: start.line, last: end.line, text });
   }
   return out.sort((a, b) => a.line - b.line);
 }

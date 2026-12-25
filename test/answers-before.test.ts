@@ -45,6 +45,16 @@ describe('an answer is answered again', () => {
     expect(v.writes.map((w) => w.path)).toEqual([NOW]);
   });
 
+  test('an old answer that was never finished is in it too, and an old question without one is not', async () => {
+    const open = `## Asked\n\n${ask('which chair is nearest?', 'Bank/lab#^b1', '')}`;
+    const rough = `## Asked\n\n${ask('which chair is nearest?', 'Bank/lab#^b1', 'The first chair.')}`;
+    const { v, again } = setUp({ [A]: rough, 'Sittings/2024-06-01.md': open, [B]: day('The second chair. ^bbb222') });
+    await again(B, 'second');
+    expect(v.text(NOW)).toMatch(/The first chair\.[\s\S]*The second chair\./);
+    expect(v.text(NOW)).not.toContain('2024-06-01');
+    expect(v.text(A)).toBe(rough);
+  });
+
   test('a third time: both answers, the oldest first, from whichever of them it began', async () => {
     for (const from of [A, B]) {
       const { v, again } = setUp({ [A]: day('The first chair. ^aaa111'), [B]: day('The second chair. ^bbb222') });

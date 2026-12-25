@@ -30,6 +30,8 @@ import { bankKey, bankWeight } from './bank-mix';
 import { wordsOfQuestion } from './own-question';
 import { placeOfQuestion } from './own-questions';
 import type { FoundQuestion, OwnRules } from './own-questions';
+import { acrossDays, lineOf, questionsHere } from './across-days';
+import type { AcrossDays, ThreadEntry, Waits } from './across-days';
 import { answersBefore, foldsOf, isQuestion } from './answers-before';
 import type { Pointed, Question } from './answers-before';
 import { answeredBy, saysItAnswers } from './links';
@@ -903,6 +905,34 @@ export class Interview {
     }
     if (!file || line < 0) throw new Refused(TEXT_CHANGED);
     return this.againFrom({ file, line, document });
+  }
+
+  /** Whether the line is on a question that this plugin put there, or in its answer. */
+  hasQuestionAt({ file, line, document }: Picked): boolean {
+    return isSitting(file, this.host.settings.sittingsFolder) && !!answeredAt(document, line);
+  }
+
+  /** The thread that the line is in, over all days (across-days.ts). Null when it is in none. Nothing is written. */
+  acrossDays(at: Picked, isOver: () => boolean, waits?: Waits): Promise<AcrossDays | null> {
+    return acrossDays(this.app, this.host.settings, at, isOver, waits);
+  }
+
+  /** The questions of a note that lead to a thread. */
+  questionsHere(at: Picked, isOver: () => boolean, waits?: Waits): Promise<{ question: string; line: number }[]> {
+    return questionsHere(this.app, this.host.settings, at, isOver, waits);
+  }
+
+  /** The same for an answer that was read in its thread: the note is looked at as it is now. The words can be in a piece. */
+  async againFromEntry(entry: ThreadEntry): Promise<Again> {
+    const file = entry.file && this.now(entry.file);
+    const document = file ? await textNow(this.app, file) : '';
+    const line = lineOf(document, entry);
+    if (!file || line === null) throw new Refused(`This question is not in ${entry.name} any more, so nothing was asked.`);
+    if (isSitting(file, this.host.settings.sittingsFolder)) return this.againFrom({ file, line, document });
+    const { ref, key, pasted, daily } = entry.about;
+    const isBank = !!key?.startsWith(`${this.host.settings.bankFolder}/`);
+    const about = pasted || (isBank ? '' : (await paragraphAt(this.app, ref, this.host.settings.sittingsFolder))?.text ?? '');
+    return { question: entry.question, source: ref, key, about, aboutIn: pasted ? daily : resolveRef(this.app, ref)?.file ?? null, pointed: { file, document } };
   }
 
   /**

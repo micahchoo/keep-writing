@@ -8,6 +8,7 @@
 import { Modal, Platform, debounce } from 'obsidian';
 import type { App } from 'obsidian';
 import { nameDialog } from './modals';
+import { questionShown } from './own-words';
 import { refusalLine } from './refusal';
 
 /** As many as a draw shows: the owner is choosing, not shopping. */
@@ -251,10 +252,10 @@ export abstract class QuestionList<T extends Listed, S extends string> extends M
   private makeRow(item: T): Row<T, S> {
     const el = this.list.createEl('li', { cls: 'kw-left-row' });
     const question = el.createEl('button', { cls: 'kw-left-ask' });
-    question.createSpan({ cls: 'kw-left-question', text: item.question, attr: { dir: 'auto' } });
+    question.createSpan({ cls: 'kw-left-question', text: questionShown(item.question), attr: { dir: 'auto' } });
     // Its name is the question and stays so; what became of it is read after that.
     const note = question.createSpan({ cls: 'kw-note', attr: { dir: 'auto', id: `kw-left-${++nth}` } });
-    question.setAttrs({ 'aria-label': item.question, 'aria-describedby': note.id });
+    question.setAttrs({ 'aria-label': questionShown(item.question), 'aria-describedby': note.id });
     const row: Row<T, S> = { item, is: this.first, question, note, acts: [], isBusy: false, changedAt: Platform.isMobile ? Date.now() : 0 };
     question.addEventListener('click', (e) => { void this.taken(row, e); });
     row.acts = this.labelsOf(row).map((_, n) => {
@@ -278,7 +279,7 @@ export abstract class QuestionList<T extends Listed, S extends string> extends M
       const act = acts[n];
       if (!act) continue;
       act.setText(text);
-      act.setAttr('aria-label', `${text}: ${item.question}`);
+      act.setAttr('aria-label', `${text}: ${questionShown(item.question)}`);
       // It goes out of sight, and the focus would go with it.
       if (!can && act.doc.activeElement === act) question.focus();
       act.setAttr('aria-disabled', String(!can));

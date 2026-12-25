@@ -8,7 +8,7 @@
 
 import { Modal, Notice, Platform, Setting, TextAreaComponent } from 'obsidian';
 import type { App, TFile } from 'obsidian';
-import { dailyNotesOf } from './daily';
+import { dailyNotesOf, isNamedNow, namedDayIn } from './daily';
 import { dayStamp } from './interview';
 import type { Found } from './place';
 import { isSitting } from './target';
@@ -74,7 +74,7 @@ export function whenLeft(left: string, now: Date): string {
   return then.toLocaleDateString(undefined, { day: 'numeric', month: 'long', ...(then.getFullYear() === now.getFullYear() ? {} : { year: 'numeric' }) });
 }
 
-/** Pure: whether this is the note of today's sitting. A daily note can be named in any format, so a note made today counts too. */
+/** Pure: whether this is the note of today's sitting. A daily note can be named in any format, so a note made today counts too, where no name says a day. */
 export function isTodaysNote(app: App, file: TFile | null, sittingsFolder: string, now: Date): boolean {
   if (!file || file.extension !== 'md') return false;
   const { path } = file;
@@ -82,7 +82,14 @@ export function isTodaysNote(app: App, file: TFile | null, sittingsFolder: strin
   const named = file.basename.includes(today);
   // Named for no day at all; a note named for another day is that day's.
   const madeToday = !/\d{4}-\d{2}-\d{2}/.test(file.basename) && dayStamp(new Date(file.stat.ctime)) === today;
-  if (isSitting(file, sittingsFolder)) return named || madeToday;
+  if (isSitting(file, sittingsFolder)) {
+    const dayOf = namedDayIn(app, sittingsFolder);
+    const day = dayOf(file);
+    if (named || day === today || isNamedNow(app, file, sittingsFolder, now.getTime())) return true;
+    // Where the others have their day in the name, one without is an old day that was renamed, or no day at all. The time of
+    // its file says nothing then: on a new device every note is of today.
+    return day === null && madeToday && !app.vault.getMarkdownFiles().some((f) => isSitting(f, sittingsFolder) && dayOf(f) !== null);
+  }
   // Obsidian's own daily note, in a vault where nothing of ours was ever set up.
   // At the top of the vault any new note would pass for one, so there only the name counts.
   const daily = dailyNotesOf(app);

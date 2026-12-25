@@ -57,12 +57,15 @@ const [STAR, UNDERLINE] = [between('\\*'), between('_')];
 /** A sign behind a backslash means itself. It waits among characters that no text uses until the other signs are gone. */
 const HELD = 0xe000;
 
+/** What is in a comment, also over an empty line. Signs between back ticks count too: to hide a word too many is the smaller fault. */
+export const COMMENT = /%%[\s\S]*?%%|<!--[\s\S]*?-->/g;
+
 /** Pure: the words of a stretch of Markdown as a reader sees them on paper, a paragraph each. */
 export function pageOf(markdown: string): string[] {
   const words = withoutIds(markdown)
     .replace(/\\([!-/:-@[-`{-~])/g, (_, sign: string) => String.fromCharCode(HELD + sign.charCodeAt(0)))
     // Before the cut into paragraphs: a comment can go on over an empty line.
-    .replace(/%%[\s\S]*?%%|<!--[\s\S]*?-->/g, '');
+    .replace(COMMENT, '');
   return words.split(/\n[ \t]*\n/).map((block) => block
     .replace(/!\[\[[^\]]*\]\]|!\[[^\]]*\]\([^)]*\)|\[\^[^\]]+\]/g, '')
     .replace(/\[\[([^\]|]+)(?:\|([^\]]*))?\]\]/g, (_, path: string, name?: string) => name ?? path.replace(/#\^.*$/, '').split(/[/#]/).at(-1) ?? '')

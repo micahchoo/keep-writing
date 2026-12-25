@@ -20,7 +20,7 @@ import { idStays } from './id-stays';
 import { endsKeptAnswer, pickAnswer, sameAnswer } from './asks';
 import type { FindLine, PickedAnswer } from './asks';
 import { Interview, dayStamp, emptyDrawLine, jarsLine } from './interview';
-import type { Again } from './interview';
+import type { Again, Picked } from './interview';
 import { createModel, fetcher } from './model';
 import type { Model } from './model';
 import { BankInstallModal, offerBankUpdate } from './bank-modals';
@@ -35,7 +35,7 @@ import { doctorLine, runDoctor, skippedLines } from './doctor';
 import type { Finding } from './doctor';
 import type { Choice } from './modals';
 import { sittingName } from './paragraphs';
-import { hasLoaded, openView, saveEditors } from './note-write';
+import { hasLoaded, openView, saveEditors, textNow } from './note-write';
 import { WrittenIn } from './written-in';
 import { RETURN_TO, answerCursor, cursorAt, spotAt } from './place';
 import type { Cursor, Found } from './place';
@@ -60,6 +60,9 @@ import { sayDay } from './day-words';
 import type { DueAsk } from './due';
 import { DAY_FORMAT, dailyNotesOf, isNamedNow, isNewDay, sharesDailyFolder } from './daily';
 import { SetupModal } from './setup-modal';
+import { lineOf } from './across-days';
+import type { ThreadEntry } from './across-days';
+import { ThreadPageModal } from './thread-page-modal';
 import type { Probe } from './endpoint';
 
 // What the plugin does, as the command palette names it.
@@ -76,6 +79,7 @@ const SHOW_QUESTIONS = 'Show the questions you asked for';
 const LEFT_OPEN = 'Show the questions you left open';
 const READ_AGAIN = 'Read an old text again';
 const ANSWER_AGAIN = 'Answer this question again';
+const THREAD = 'Read this thread across days';
 const STOP_QUESTIONS = 'Stop making questions';
 const ON_A_DAY = 'Ask me this on another day';
 const LEAVE = 'Leave a place to return to';
@@ -221,7 +225,7 @@ export default class KeepWritingPlugin extends Plugin {
       standing: () => !!this.said?.messageEl.isConnected,
       hide: () => this.said?.hide(),
     });
-    this.register(() => { this.asking.requests.clear(); this.askingView.close(); this.leftOpen?.close(); this.ownQuestions?.close(); this.reading?.close(); });
+    this.register(() => { this.asking.requests.clear(); this.askingView.close(); this.leftOpen?.close(); this.ownQuestions?.close(); this.reading?.close(); this.thread?.close(); });
 
     this.registerEvent(this.app.vault.on('rename', (file, from) => { if (file instanceof TFile) this.asking.renamed(file, from); }));
 
@@ -292,6 +296,7 @@ export default class KeepWritingPlugin extends Plugin {
         if (view instanceof MarkdownView) this.answerAgain(view, editor.getCursor().line);
       },
     });
+    this.addCommand({ id: 'read-thread', name: THREAD, icon: 'calendar-range', callback: () => this.openThread() });
     this.addCommand({
       id: 'ask-on-a-day',
       name: ON_A_DAY,
@@ -367,6 +372,7 @@ export default class KeepWritingPlugin extends Plugin {
           );
           // In today's note the answer is there to go on in.
           if (!isTodaysNote(this.app, file, this.settings.sittingsFolder, new Date()) && this.interview.hasAnswerAt(picked)) actions.push({ title: ANSWER_AGAIN, icon: 'repeat-2', run: () => this.answerAgain(view, at) });
+          if (this.interview.hasQuestionAt(picked)) actions.push({ title: THREAD, icon: 'calendar-range', run: () => this.openThread(at) });
           if (this.interview.hasOpenAt(picked)) actions.push({ title: ON_A_DAY, icon: 'calendar-clock', run: () => this.askOnADay(view, at) });
           actions.push({ title: GRADUATE, icon: 'sprout', run: () => this.run(() => this.graduateThreads()) });
         }
@@ -652,6 +658,43 @@ export default class KeepWritingPlugin extends Plugin {
       const again = await this.interview.againFrom(picked);
       if (!this.unloaded) await this.askAgain(await this.openToday(), again);
     }));
+  }
+
+  /** A thread to read. One page at a time, as with an old text. */
+  private thread: ThreadPageModal | null = null;
+
+  /** In reading view there is no cursor: then the page asks which question. The note is read at the press. */
+  private openThread(at?: number): void {
+    if (this.unloaded || this.thread?.isShowing) return;
+    const view = this.app.workspace.getActiveViewOfType(MarkdownView);
+    const file = view?.file;
+    if (!view || !file) {
+      this.say('Open a note first: a daily note with a question in it, or a question bank.');
+      return;
+    }
+    const document = view.getViewData();
+    const cursor = at ?? (view.getMode() === 'source' ? view.editor.getCursor().line : -1);
+    const picked = (line: number | null): Picked => ({ file, document, line: line ?? cursor });
+    this.thread = new ThreadPageModal(this.app, {
+      read: (line, isOver, waits) => this.interview.acrossDays(picked(line), isOver, waits),
+      questions: (isOver, waits) => this.interview.questionsHere(picked(null), isOver, waits),
+      open: (entry) => this.into(() => this.openEntry(entry)),
+      again: async (entry) => {
+        const again = await this.interview.againFromEntry(entry);
+        return () => this.into(() => this.inTurn(async () => { await this.askAgain(await this.openToday(), again); }));
+      },
+    });
+    this.thread.open();
+  }
+
+  private async openEntry(entry: ThreadEntry): Promise<void> {
+    const file = entry.file && this.app.vault.getFileByPath(entry.file.path);
+    if (!file) throw new Refused(`${entry.name} is gone.`);
+    const line = lineOf(await textNow(this.app, file), entry);
+    // The line is for reading view, where no cursor is.
+    await this.app.workspace.getLeaf(false).openFile(file, line === null ? {} : { eState: { line } });
+    await this.placeCursor(file, (text) => lineOf(text, entry) ?? 0);
+    if (line === null) this.say(`The question is not in ${file.basename} any more.`);
   }
 
   /** Give the question at the cursor another day, or none. The note and the line are read at the press. */

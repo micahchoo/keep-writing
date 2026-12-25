@@ -401,3 +401,149 @@ body:not(.is-mobile) .modal.kw-read {
 .is-mobile .kw-read input {
   min-height: 44px;
 }
+
+/* A thread across days: the page of an old text, with the days down it. It ends with the window, and the button below stays in sight. */
+
+body:not(.is-mobile) .modal.kw-thread {
+  --dialog-width: 44em;
+}
+
+.kw-thread .kw-read-page {
+  height: 58vh;
+}
+
+.kw-read .kw-read-page .kw-note {
+  font-family: var(--font-interface);
+  font-size: var(--font-ui-small);
+  line-height: var(--line-height-tight);
+}
+
+.kw-thread-beginning,
+.kw-thread-days,
+.kw-thread-questions,
+.kw-thread .kw-read-page > .kw-note {
+  max-width: 34em;
+  margin: 0 auto;
+}
+
+.kw-thread-days,
+.kw-thread-questions {
+  padding: 0;
+  list-style: none;
+}
+
+.kw-thread-questions li + li {
+  margin-top: var(--size-4-2);
+}
+
+.kw-thread-questions button {
+  width: 100%;
+  height: auto;
+  min-height: var(--input-height);
+  justify-content: flex-start;
+  text-align: start;
+  white-space: normal;
+}
+
+.kw-thread-beginning {
+  margin-bottom: var(--size-4-8);
+}
+
+.kw-thread-entry {
+  scroll-margin-top: var(--size-4-12);
+}
+
+.kw-thread-entry + .kw-thread-entry {
+  margin-top: var(--size-4-8);
+}
+
+.kw-thread-gap {
+  margin-bottom: var(--size-4-8);
+  color: var(--text-muted);
+  font-family: var(--font-interface);
+  font-size: var(--font-ui-small);
+  text-align: center;
+}
+
+.kw-thread-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--size-4-3);
+  align-items: baseline;
+  justify-content: space-between;
+  font-family: var(--font-interface);
+  font-size: var(--font-ui-medium);
+}
+
+.kw-thread-day {
+  font-weight: var(--font-semibold);
+}
+
+.kw-thread button.kw-thread-open {
+  height: auto;
+  padding: var(--size-2-1) 0;
+  background: none;
+  box-shadow: none;
+  color: var(--text-accent);
+  overflow-wrap: anywhere;
+  white-space: normal;
+  text-align: start;
+}
+
+.kw-thread button.kw-thread-open:hover {
+  text-decoration: underline;
+}
+
+.kw-thread-question {
+  margin-top: var(--size-4-1);
+  font-family: var(--font-interface);
+  font-size: var(--font-ui-medium);
+  font-weight: var(--font-medium);
+}
+
+.kw-thread .kw-read-page p,
+.kw-thread .kw-read-page pre,
+.kw-thread .kw-read-page blockquote {
+  margin: var(--size-4-3) 0 0;
+}
+
+.kw-thread .kw-read-page blockquote {
+  padding: 0 0 0 var(--size-4-4);
+  border-inline-start: 2px solid var(--background-modifier-border-hover);
+  color: var(--text-muted);
+  white-space: pre-line;
+}
+
+.kw-thread .kw-read-page .kw-thread-heading {
+  font-weight: var(--font-semibold);
+}
+
+.kw-thread .kw-read-page .kw-thread-picture {
+  color: var(--text-muted);
+  font-family: var(--font-interface);
+  font-size: var(--font-ui-small);
+}
+
+.kw-thread .kw-read-page pre {
+  font-size: var(--font-smaller);
+  white-space: pre-wrap;
+}
+
+/* The one they came from: a line at its side. */
+.kw-thread-entry[aria-current] {
+  margin-inline-start: calc(-1 * var(--size-4-4));
+  padding-inline-start: calc(var(--size-4-4) - 2px);
+  border-inline-start: 2px solid var(--interactive-accent);
+}
+
+.kw-thread-more {
+  margin-top: var(--size-4-3);
+}
+
+.kw-thread-next {
+  flex-basis: 100%;
+}
+
+.is-mobile .kw-thread .kw-read-page button {
+  min-height: 44px;
+}

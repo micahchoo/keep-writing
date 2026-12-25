@@ -122,8 +122,24 @@ function cacheOf(text: string) {
   markdownLines(lines.slice(end + 1).join('\n')).forEach(({ line, level }, n) => {
     if (level) headings.push({ heading: line.replace(/^\s*#{1,6}(?=\s|$)/, '').trim(), level, position: pos(end + 1 + n, end + 1 + n) });
   });
+  const read = markdownLines(lines.slice(end + 1).join('\n'));
+  /** The last line of a block of code or of a comment that begins on line `n`, or null when none does. */
+  const verbatimTo = (n: number): number | null => {
+    const kind = read[n - end - 1]?.verbatim;
+    if (kind !== 'fence' && kind !== 'comment') return null;
+    const closes = (line: string): boolean => (kind === 'fence' ? /^\s*(?:`{3,}|~{3,})\s*$/.test(line) : line.includes('%%'));
+    let to = n + 1;
+    while (to < lines.length && !closes(lines[to] as string)) to++;
+    return Math.min(to, lines.length - 1);
+  };
   let i = end + 1;
   while (i < lines.length) {
+    const to = verbatimTo(i);
+    if (to !== null) {
+      sections.push({ type: read[i - end - 1]?.verbatim === 'fence' ? 'code' : 'comment', position: pos(i, to) });
+      i = to + 1;
+      continue;
+    }
     if ((lines[i] as string).trim() === '') {
       i++;
       continue;
@@ -131,13 +147,21 @@ function cacheOf(text: string) {
     const start = i;
     // A heading ends a block, and is one.
     const isHeading = (line: string): boolean => /^#{1,6}\s/.test(line);
-    while (i + 1 < lines.length && (lines[i + 1] as string).trim() !== '' && !isHeading(lines[i] as string) && !isHeading(lines[i + 1] as string)) i++;
+    while (i + 1 < lines.length && (lines[i + 1] as string).trim() !== '' && !isHeading(lines[i] as string) && !isHeading(lines[i + 1] as string) && verbatimTo(i + 1) === null && !((lines[start] as string).startsWith('|') && !(lines[i + 1] as string).includes('|'))) i++;
+    // What is set in after an empty line is a part of the item above it.
+    if (/^[-*+]\s/.test(lines[start] as string)) while (/^ {2,}\S/.test(lines[i + 2] ?? '') && lines[i + 1]?.trim() === '') i += 2;
     const chunk = lines.slice(start, i + 1);
     const first = chunk[0] as string;
     const type = /^#{1,6}\s/.test(first) ? 'heading' : /^\s*[-*+]\s/.test(first) ? 'list' : first.startsWith('>') ? 'blockquote' : /^(?:```|~~~)/.test(first) ? 'code' : /^\|?\s*:?-+:?\s*(?:\||$)/.test(chunk[1] ?? '') && first.includes('|') ? 'table' : /^%%/.test(first) ? 'comment' : 'paragraph';
     const section: { type: string; id?: string; position: Pos } = { type, position: pos(start, i) };
     if (type === 'list') {
       chunk.forEach((line, j) => {
+        // A line without a mark goes on in the item above it.
+        if (j > 0 && !/^\s*(?:[-*+]|\d+[.)])\s/.test(line)) {
+          const above = listItems.at(-1);
+          if (above && line.trim()) above.position = pos(above.position.start.line, start + j);
+          return;
+        }
         const item: { id?: string; parent: number; position: Pos } = { parent: -start, position: pos(start + j, start + j) };
         const id = ID_AT_END.exec(line)?.[1];
         if (id) {
@@ -210,6 +234,16 @@ export function fakeVault(notes: Record<string, string>, hooks: VaultHooks = {})
   const record = (path: string, text: string) => {
     bodies.set(path, text);
     writes.push({ path, text });
+  };
+  // Read once for each text, as Obsidian does.
+  const caches = new Map<string, { text: string; cache: ReturnType<typeof cacheOf> }>();
+  const cacheNow = (path: string): ReturnType<typeof cacheOf> => {
+    const text = bodies.get(path) ?? '';
+    const known = caches.get(path);
+    if (known?.text === text) return known.cache;
+    const cache = cacheOf(text);
+    caches.set(path, { text, cache });
+    return cache;
   };
   const resolve = (link: string): TFile | null =>
     byPath.get(`${link}.md`) ?? files.find((f) => f.basename === link || f.path === link) ?? null;
@@ -295,7 +329,7 @@ export function fakeVault(notes: Record<string, string>, hooks: VaultHooks = {})
       },
     },
     metadataCache: {
-      getFileCache: (f: TFile) => (bodies.has(f.path) ? cacheOf(bodies.get(f.path) as string) : null),
+      getFileCache: (f: TFile) => (bodies.has(f.path) ? cacheNow(f.path) : null),
       getFirstLinkpathDest: (link: string) => resolve(link),
       // Recomputed on read: a link written this tick is resolved on the next.
       // Only frontmatter links, which is where every typed Link lives.
@@ -303,7 +337,7 @@ export function fakeVault(notes: Record<string, string>, hooks: VaultHooks = {})
         const out: Record<string, Record<string, number>> = {};
         for (const f of files) {
           const counts: Record<string, number> = {};
-          for (const fl of cacheOf(bodies.get(f.path) ?? '').frontmatterLinks) {
+          for (const fl of cacheNow(f.path).frontmatterLinks) {
             const dest = resolve(fl.link.split('#')[0] as string);
             if (dest) counts[dest.path] = (counts[dest.path] ?? 0) + 1;
           }

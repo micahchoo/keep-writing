@@ -173,7 +173,7 @@ The message **Place left** comes only after the note is read back from disk, twi
 
 A place you put off is still the first row of **Draw a question**, and **Return to the place you left** shows it at any time. If you pick it in the draw, you get a question about that paragraph, as before.
 
-Today's daily note is a note in your daily notes folder, or in the folder of Obsidian's Daily notes plugin, that has today's date in its name or was made today. If your daily notes are at the top of the vault, the name must hold the date as 2026-12-22. Without a daily note, use **Return to the place you left**.
+Today's daily note is a note in your daily notes folder, or in the folder of Obsidian's Daily notes plugin, that has today's date in its name. Where none of your daily notes has a date in its name, it is one that was made today. If your daily notes are at the top of the vault, the name must hold the date as 2026-12-22. Without a daily note, use **Return to the place you left**.
 
 One place waits at a time: the newest. When you leave a new one, it takes over, wherever the old one was. The old one is not offered again, also not after you take or drop the new one. If you delete the `return-to` property of the new one, the old one waits again.
 
@@ -319,7 +319,47 @@ The part with **What you wrote in** is a fold of Obsidian's own. It is closed, s
 - **The questions you left open** show it until you write something. The row says that you answered it before, and does not show the old words.
 - **The draw** does not bring an answered question back by itself.
 
-An answer that you never finished has no link to its question. It comes along only when you start from it.
+An answer that you never finished comes along too, when it stands in a daily note.
+
+## Read a thread across days
+
+A question in March, a follow-up to your answer in May, a follow-up to that in September, and the first question again the next year. They belong together, but you see them one day at a time. **Read this thread across days** puts them on one page.
+
+Run it from the palette, a hotkey or the right-click menu, with the cursor in one of these:
+
+- a question or its answer, in a daily note or in a piece;
+- a line of a question bank;
+- a paragraph that you were asked about.
+
+In reading view there is no cursor. When the note has more than one question, the page asks which one.
+
+The page goes from the first day to the last:
+
+- The title is the first question. When it was asked about words of yours, they come first.
+- Each answer has its day and the name of its note. Press the name to go there.
+- A follow-up has its own question above the answer, and says which day it grew from.
+- What you quoted stands apart from your own words. A picture is named, not shown. A long answer shows its beginning, with a button for the rest.
+- When nothing was written for a month or more, a line says how long.
+- A question with nothing under it is there too, and says when it comes back if it has a day.
+- The page opens at the answer you came from, with a line at its side.
+
+**Answer it again today** asks the question you came from once more in today's note, as [Answer a question again](#answer-a-question-again) does. That is the only thing here that writes, and it writes only in today's note.
+
+**What is in a thread.** Only what the links say. Two questions are in one thread when they came from the same line of a bank or the same paragraph, or when one was asked about the other's answer. From any of them you get the same page. A question that only reads like another one is not in it. The question that ends a day, such as "where do you stop today?", is asked on every day and does not join the days.
+
+**When something changed.**
+
+- You renamed a note, or edited an answer: the page shows the note as it is now.
+- The words left with a piece: they are read in the piece, on the day you wrote them.
+- You deleted a note: its answer is gone. If you answered the question again later, that day has a copy, and the page shows the copy and says so. Without a copy, the follow-ups to that answer are a thread of their own.
+- You deleted or changed the words that a question was asked about: the page says so, and shows the copy that stands in the question.
+- You changed a paragraph that has no id: the questions about it no longer lead to it.
+
+Comments (`%%` and `<!-- -->`) are not shown. Two such signs in words between back ticks count as a comment too, so what is between them is hidden. In a block of code they are shown. An answer in a note that Obsidian leaves out of its search, or that was clipped from the web, is not shown either: the page says how many there are. When the first question was asked about such a note, the page gives its name, and only the words that your question quotes.
+
+When you open Obsidian for the first time on a device, it reads all your notes. Until that is done, the page waits, and says how many notes are read.
+
+Nothing is sent, and nothing is kept. The page shows the notes as they were when you opened it.
 
 ## The three model jobs
 

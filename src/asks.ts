@@ -154,6 +154,8 @@ export interface StandingAsk extends Ask {
   state: AskState;
   /** The words of the owner's that it asks about, as they are pasted in it. */
   pasted: string;
+  /** Lines that a person typed in the callout itself. */
+  typed: string;
 }
 
 /** What is left of a line when the signs of Markdown are taken off it: a bullet or a box alone is no word yet. */
@@ -197,7 +199,7 @@ export function standingAsks(markdown: string): StandingAsk[] {
     const { start, end } = ask.callout;
     if (!ask.sourceRef || hidden(start) || (start > top && lines[start - 1]?.startsWith('>'))) return [];
     const inside = lines.slice(start + 1, end + 1);
-    const typed = inside.some((l) => ![FROM_LINE_WHOLE, DUE_LINE, LET_GO_LINE, PASTED_LINE].some((r) => r.test(l)));
+    const typed = inside.filter((l) => ![FROM_LINE_WHOLE, DUE_LINE, LET_GO_LINE, PASTED_LINE].some((r) => r.test(l)));
     let to = ask.answer.end;
     while (to < lines.length && !ASK_TITLE.test(lines[to] ?? '') && !(isHeading[to] && levelOf(lines[to] ?? '') <= 2)) to++;
     const under = hasWords(lines.slice(ask.answer.start, to).filter((l, i) => {
@@ -205,9 +207,9 @@ export function standingAsks(markdown: string): StandingAsk[] {
       // A line with dashes right below it is a heading to Obsidian, and words to the one who wrote it.
       return !(at?.verbatim === 'comment' || (at?.verbatim === 'html' && /^\s*<!--/.test(l)) || (at?.level && HEADING.test(l.trimStart())));
     }));
-    const state: AskState = inside.some((l) => LET_GO_LINE.test(l)) ? 'let go' : typed || under ? 'written' : 'open';
+    const state: AskState = inside.some((l) => LET_GO_LINE.test(l)) ? 'let go' : typed.length || under ? 'written' : 'open';
     const fold = inside.findIndex((l) => FOLD_LINE.test(l));
-    return [{ ...ask, state, pasted: inside.slice(0, fold < 0 ? undefined : fold).filter((l) => /^>\s*>/.test(l)).map((l) => l.replace(/^>\s*>\s?/, '')).join('\n') }];
+    return [{ ...ask, state, typed: typed.map((l) => l.replace(/^>\s?/, '')).join('\n'), pasted: inside.slice(0, fold < 0 ? undefined : fold).filter((l) => /^>\s*>/.test(l)).map((l) => l.replace(/^>\s*>\s?/, '')).join('\n') }];
   });
 }
 
