@@ -78,7 +78,7 @@ Use a different filename and ID prefix for each bank. Keep IDs stable after you 
 
 **Draw a question** always ends with **Ask my own…**, even when the draw finds nothing. It searches every question in every bank, including paused banks and questions you have answered. Answered ones come last, with the note that answered them, because asking again is a fair thing to want. Pick one and it lands like any drawn question, with [what you wrote before](#answer-a-question-again) folded in it.
 
-When nothing fits, the last row is **New question**. Your words go, as you typed them, on one line at the end of `Bank/Custom.md`, and are asked at once. The note is made the first time.
+When nothing fits, **New question** is below the rows that were found. Your words go, as you typed them, on one line at the end of `Bank/Custom.md`, and are asked at once. The note is made the first time. **On another day**, the last row, keeps your question in the same way and [asks it on the day that you pick](#ask-a-question-on-another-day).
 
 `Bank/Custom.md` is the one bank where a line needs no id:
 
@@ -187,12 +187,46 @@ A question is open when nothing is written under it. These are the rules:
 - The question at the end of the day, from a bank line with `#role/bookmark`, is not in the list. Your template asks it each day.
 - Only your daily notes folder is read. Templates, code and comments are not.
 - A question without a `from` line was not put there by the plugin, and is not in the list.
+- A question that [has a day](#ask-a-question-on-another-day) is in the list too, and its row says when it comes back.
 
 A row stays where it is while the list is open. When you answer the question on another device meanwhile, its row says so.
 
 Letting a question go does not take it out of its bank. A draw can bring it again. To stop that, delete its line in the bank.
 
 The list is made when you open it, from the notes as they are then, with what you typed and did not save yet. The plugin keeps no list of its own, and nothing is sent.
+
+## Ask a question on another day
+
+"Is the new job good?" has no answer in the first week. **Ask me this on another day** lets you leave such a question until you can say something.
+
+Put the cursor on a question that has nothing under it and run the command, from the palette or from the right-click menu. Pick **Tomorrow**, **In a week** or **In a month**, or type a day: `in 3 weeks`, `monday`, `12 march`, `the 1st`, `2027-03-12`. The list says which day that is before you choose it. The question stays in its note, with one more line:
+
+```markdown
+> [!ask] is the new job good?
+> from [[Bank/Custom#^kw-1x2y3z]]
+> due: 2027-03-12
+```
+
+For a question that you have not asked yet, draw, choose **Ask my own…**, type it, and choose **On another day**. It goes into the daily note with its day, and your cursor stays where it was.
+
+On that day:
+
+- When you make your daily note, this question opens it, in place of a question by chance. The words that it asks about come with it, and so does [what you answered before](#answer-a-question-again).
+- When your daily note is there already, **Draw a question** shows it as one of its rows.
+- When you want to answer it now, write under it. When you do not, leave it. It does not come a second time by itself, as long as it stands in that note. When you delete it there, it comes with the next daily note: let it go instead. You can give it another day, or [let it go](#see-the-questions-you-left-open).
+
+These are the rules:
+
+- One question comes back with each new daily note. After a month away, the one with the latest day comes first, and the next one comes with your next note. Nothing says how many there are.
+- Until its day comes, the question is not drawn by chance. You can still write under it at any time. A question that you answered or let go does not come back.
+- To take the day away, run the command again and choose **On no day**, or delete the line.
+- When you begin to write in the new note before the question is there, no question is put in. The one with a day is then in the draw, and comes with your next note.
+- When your old notes take more than half a second to look through, the note gets a question by chance. The one with a day is then in the draw.
+- The same question twice in one note has one day: the one that you gave last.
+- On a day that you [spend on one thing](#spending-a-day-on-one-thing), nothing comes back. It comes with a later note.
+- [Graduating](#grow-a-piece-out-of-a-day) leaves a question with a day in the daily note, because the plugin looks for it there.
+
+A line in a bank can have a day of its own. `- how did it go? due: +7d` means: when you leave this question open, it comes back after seven days. A date, as in `due: 2027-03-12`, does the same for that date.
 
 ## Read an old text again
 

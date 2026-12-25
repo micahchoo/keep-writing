@@ -12,9 +12,9 @@ import { foldTitle, headingLines, standingAsks } from './asks';
 import type { StandingAsk } from './asks';
 import { withoutIds } from './blocks';
 import { dayIn, isCopyName, isTemplate } from './daily';
-import { rewriteBodyLinks } from './link-text';
 import { answeredKeys } from './links';
-import { openView } from './note-write';
+import { textNow } from './note-write';
+import { quotedIn } from './quoted-links';
 import { keyOfRef, parseRef, refOf, stripBlockDecoration, virtualId } from './refs';
 import type { Ref } from './refs';
 import { isSitting } from './target';
@@ -62,11 +62,9 @@ export function isQuestion(app: App, ask: Pick<StandingAsk, 'question' | 'source
   return isSame && (key?.startsWith(`${bankFolder}/`) === true || ask.question === q.question);
 }
 
-/** Pure: the words of some lines, as they are quoted in another note: without ids, and a link to its own note says which. */
-function wordsOf(lines: string[], file: TFile): string {
-  const { path } = refOf(file);
-  return rewriteBodyLinks(withoutIds(lines.join('\n')).replace(/^(?:[ \t]*\n)+/, ''), (link) => (link.path || !link.sub || link.code || link.markdown ? null : { path, sub: link.sub }));
-}
+/** The words of some lines, as they are quoted in another note: without ids, and each link leads where it led. */
+const wordsOf = (app: App, lines: string[], file: TFile, into: TFile): string =>
+  quotedIn(app, withoutIds(lines.join('\n')).replace(/^(?:[ \t]*\n)+/, ''), file, into);
 
 /** Pure: the id by which a link finds an answer: the first in it, or that of its first words. */
 function idIn(lines: string[], first: string): string {
@@ -113,10 +111,10 @@ export async function answersBefore(app: App, { sittingsFolder, bankFolder }: { 
       continue;
     }
     // Gone in this moment: then it says nothing.
-    const text = isPointed ? pointed.document : openView(app, file)?.getViewData() ?? (await app.vault.cachedRead(file).catch(() => ''));
+    const text = isPointed ? pointed.document : await textNow(app, file).catch(() => '');
     const lines = text.replace(/\r/g, '').split('\n');
     const add = (answer: string[], first = answer.join('\n').trim().split(/\n[ \t]*\n/)[0] ?? ''): void => {
-      const words = wordsOf(answer, file);
+      const words = wordsOf(app, answer, file, into);
       if (words) out.push({ ref: refOf(file, idIn(answer, first)), name, day, words, isPointed });
     };
     const asks = standingAsks(text).filter((a) => a.firstParagraph && isQuestion(app, a, file, q, bankFolder));

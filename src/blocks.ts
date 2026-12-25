@@ -8,6 +8,7 @@
 
 import type { App, CachedMetadata } from 'obsidian';
 import { carriedEnd, writeNote } from './note-write';
+import { markdownLines } from './markdown-lines';
 import { Refused } from './refusal';
 import { isVirtual, newBlockId, paragraphTexts, refOf, stripBlockDecoration, virtualId } from './refs';
 import type { Ref } from './refs';
@@ -40,11 +41,21 @@ export type FindAnswer = (content: string) => number | null;
 /** A line that ends the paragraph above it without a blank line between. */
 export const STARTS_A_BLOCK = /^\s*(?:[-*+]\s|\d+[.)]\s|>|#{1,6}\s|```|~~~|\*\*\*|___|\$\$|<[a-z!/?]|%%|\|)/i;
 
-/** Behind the last word of a block, or on a line of its own below one. `10 m ^2` in the middle of a paragraph is no id. */
-const ID_OF_A_BLOCK = new RegExp(`(?:^|\\s+)\\^[A-Za-z0-9-]+[ \\t]*(?=$|\\n[ \\t]*(?:\\n|$)|\\n${STARTS_A_BLOCK.source.slice(1)})`, 'gi');
+/** Behind the last word of a block, or on a line of its own below one. `10 m ^2` is no id: nobody calls a block by one or two figures. */
+const ID_OF_A_BLOCK = new RegExp(`(?:^|\\s+)\\^(?!\\d{1,2}(?![A-Za-z0-9-]))[A-Za-z0-9-]+[ \\t]*(?=$|\\n[ \\t]*(?:\\n|$)|\\n${STARTS_A_BLOCK.source.slice(1)})`, 'gi');
 
-/** Pure: a stretch of a note as it is quoted: the words as they are, less the block ids. */
-export const withoutIds = (text: string): string => text.replace(/\r/g, '').replace(ID_OF_A_BLOCK, '').trimEnd();
+/** Pure: a stretch of a note as it is quoted: the words as they are, less the block ids. In code or in a formula there are none. */
+export function withoutIds(text: string): string {
+  const plain = text.replace(/\r/g, '');
+  const code = markdownLines(plain).filter((l) => l.verbatim);
+  return plain.replace(ID_OF_A_BLOCK, (id: string, at: number) => {
+    const sign = at + id.indexOf('^');
+    return code.some((l) => l.at <= sign && sign < l.end) ? id : '';
+  }).trimEnd();
+}
+
+/** Pure: the same for a comparison. A stretch by itself can be code where it was none in its note, and the other way about. */
+export const lessIds = (text: string): string => text.replace(/\r/g, '').replace(ID_OF_A_BLOCK, '').trimEnd();
 
 /** The id that stands alone below a paragraph. Obsidian takes it for the paragraph's, and says that the paragraph ends above it. */
 function idBelow(lines: string[], end: number): string | undefined {

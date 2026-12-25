@@ -5,7 +5,8 @@ import { describe, expect, test } from 'bun:test';
 import { MarkdownView } from 'obsidian';
 import type { TFile } from 'obsidian';
 import { ensureSourceBlockId } from '../src/blocks';
-import { WHOLE, carriedEnd, hunksOf, staysWritten, writeNote } from '../src/note-write';
+import { insertFirstAsk } from '../src/asks';
+import { WHOLE, carriedEnd, hunksOf, saveEditors, staysWritten, writeNote, textNow } from '../src/note-write';
 import { withAnswer } from '../src/links';
 import { Refused } from '../src/refusal';
 import { refOf } from '../src/refs';
@@ -359,5 +360,79 @@ describe('the note is open in two panes', () => {
     expect(await writeNote(o.v.app, o.file, link)).toBe(false);
     expect(looks).toBe(1);
     expect(o.panes[1]!.p.text).toEndWith('The lamp.\nLit');
+  });
+});
+
+describe('Obsidian passed over what a sync wrote', () => {
+  test('the editor is told, reads it, and only then is it saved: the line stays, and the change goes in', async () => {
+    const o = open('The lamp.\n', 'The lamp. It\n', 12);
+    const base = o.view as unknown as { lastSavedData: string };
+    base.lastSavedData = 'The lamp.\n';
+    await o.v.app.vault.process(o.file, () => 'The lamp.\n\nPhone.\n');
+    let told = 0;
+    // As Obsidian merges: the two sides against what was saved last.
+    o.v.app.vault.trigger = (name: string) => {
+      if (name !== 'modify') return;
+      told++;
+      o.state.text = 'The lamp. It\n\nPhone.\n';
+      base.lastSavedData = 'The lamp.\n\nPhone.\n';
+    };
+    const save = o.view.save.bind(o.view);
+    o.view.save = async () => { base.lastSavedData = o.state.text; await save(); };
+    expect(await writeNote(o.v.app, o.file, link)).toBe(true);
+    expect(told).toBe(1);
+    expect(o.v.text(A)).toEndWith('The lamp. It\n\nPhone.\n');
+  });
+  test('a pane that still holds the note from before is not believed', async () => {
+    const o = open('The lamp.\n', 'Another note.\n', 0);
+    Object.assign(o.view, { lastSavedData: 'Another note.\n' });
+    expect(await textNow(o.v.app, o.file)).toBe('The lamp.\n');
+    Object.assign(o.view, { lastSavedData: 'The lamp.\n' });
+    expect(await textNow(o.v.app, o.file)).toBe('Another note.\n');
+  });
+  test('an editor that is still behind is not saved', async () => {
+    const o = open('The lamp.\n', 'The lamp. It\n', 12);
+    Object.assign(o.view, { lastSavedData: 'Older.\n' });
+    o.v.app.vault.trigger = () => {};
+    expect(await saveEditors(o.v.app, o.file)).toBe(false);
+    expect(o.state.saves).toBe(0);
+    expect(o.v.text(A)).toBe('The lamp.\n');
+  });
+});
+
+describe('the question that opens a daily note, while somebody is at the note', () => {
+  const Q = '\n## Asked\n\n> [!ask] one?\n> from [[Bank/lab#^b1]]\n\n';
+  const first = (o: ReturnType<typeof open>, isWrittenIn = (): boolean => false) => insertFirstAsk(o.v.app, o.file, 'one?', { path: 'Bank/lab', blockId: 'b1' }, {}, isWrittenIn);
+  const at = (o: ReturnType<typeof open>, line: number): void => { Object.assign(o.view.editor, { getCursor: () => ({ line, ch: 0 }) }); };
+  test('the empty line with the cursor stays an empty line, and what is typed next stands on it', async () => {
+    for (const text of ['Weather:\n\n## Notes\n\n', '']) {
+      const o = open(text);
+      at(o, text.split('\n').length - 1);
+      expect(await first(o)).toBe(true);
+      o.type('Cold.');
+      expect(o.state.text).toBe(`${text}Cold.\n${Q}`);
+    }
+  });
+  test('in the middle of the note it is the same', async () => {
+    const o = open('## Asked\n\n\n\n## Closing\n', undefined, 10);
+    at(o, 2);
+    expect(await first(o)).toBe(true);
+    o.type('Cold.');
+    expect(o.state.text).toBe('## Asked\n\nCold.\n\n> [!ask] one?\n> from [[Bank/lab#^b1]]\n\n\n## Closing\n');
+  });
+  test('it goes in by the editor: words that are not saved yet stay whole', async () => {
+    const o = open('Weather:\n', 'Weather:\nthe morn', 17);
+    at(o, 1);
+    expect(await first(o)).toBe(true);
+    o.type('ing');
+    expect(o.state.text).toBe(`Weather:\nthe morning\n${Q}`);
+  });
+  test('it does not come when somebody has begun to write, also in the last moment', async () => {
+    const o = open('Weather:\n', 'Weather:\nthe morn', 17);
+    at(o, 1);
+    let asked = 0;
+    expect(await first(o, () => ++asked > 0)).toBe(false);
+    expect(asked).toBeGreaterThan(0);
+    expect(o.state.text).toBe('Weather:\nthe morn');
   });
 });

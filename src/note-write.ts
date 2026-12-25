@@ -136,6 +136,11 @@ export function openViews(app: App, file: TFile): MarkdownView[] {
   return [...views].filter((v): v is MarkdownView => v instanceof MarkdownView && v.file?.path === file.path);
 }
 
+/** Every note that is in a pane: its words can be ahead of what Obsidian's index says. */
+export function openNotes(app: App): Set<string> {
+  return new Set(app.workspace.getLeavesOfType('markdown').flatMap(({ view }) => (view instanceof MarkdownView && view.file ? [view.file.path] : [])));
+}
+
 /** The first of them, whose editor a change is made in. */
 export function openView(app: App, file: TFile): MarkdownView | null {
   return openViews(app, file)[0] ?? null;
@@ -144,6 +149,8 @@ export function openView(app: App, file: TFile): MarkdownView | null {
 /** Obsidian needs a moment to see what another program wrote; more than this is not that. */
 const SEEN_TRIES = 20;
 const SEEN_MS = 25;
+/** Most of the time it sees it by itself. */
+const TELL_EACH = 4;
 
 /** Whether the file on disk is the one Obsidian last read or wrote. When it is not, saving the editor would write over another program's lines. */
 async function isAsKnown(app: App, file: TFile): Promise<boolean> {
@@ -155,6 +162,68 @@ async function isAsKnown(app: App, file: TFile): Promise<boolean> {
 async function outsideSeen(app: App, file: TFile): Promise<boolean> {
   for (let i = 0; i < SEEN_TRIES; i++) {
     if (await isAsKnown(app, file)) return true;
+    await new Promise((resolve) => { window.setTimeout(resolve, SEEN_MS); });
+  }
+  return false;
+}
+
+/** A read that took longer than this says what the note was, and not what it is: something else had the turn meanwhile. */
+const QUICK_MS = 5;
+const QUICKLY_WITHIN_MS = 200;
+
+/** The note on disk, read with nothing slow between the reading and the answer. A disk that is always slow gives its last answer. */
+async function readNow(app: App, file: TFile): Promise<string> {
+  const begun = performance.now();
+  for (;;) {
+    const since = performance.now();
+    const text = await app.vault.read(file);
+    const now = performance.now();
+    if (now - since <= QUICK_MS || now - begun > QUICKLY_WITHIN_MS) return text;
+  }
+}
+
+/**
+ * The file as this editor last read or wrote it: what Obsidian merges against. While a note is still being opened it is the
+ * text of the note that was there before, though the pane has the new name already. Not in the published types: undefined
+ * when it is not there, and then an editor is believed.
+ */
+const baseOf = (view: MarkdownView): string | null | undefined => (view as { lastSavedData?: string | null }).lastSavedData;
+
+/** Whether this editor holds the note that its pane is named for. Obsidian keeps what it read last, so on a slow disk this does not read again. */
+export async function hasLoaded(app: App, view: MarkdownView): Promise<boolean> {
+  const { file } = view;
+  if (!file || baseOf(view) === undefined) return true;
+  const read = await app.vault.cachedRead(file).catch(() => null);
+  return view.file === file && baseOf(view) === read;
+}
+
+/** The text of a note as its owner sees it: what is typed and not saved yet counts. A pane that is still being filled says nothing. */
+export async function textNow(app: App, file: TFile): Promise<string> {
+  for (let i = 0; i < SEEN_TRIES; i++) {
+    const view = openView(app, file);
+    if (!view) break;
+    if (await hasLoaded(app, view)) return view.getViewData();
+    await new Promise((resolve) => { window.setTimeout(resolve, SEEN_MS); });
+  }
+  return app.vault.cachedRead(file);
+}
+
+/** Whether every editor of the note has seen all that is on disk, so that a save now writes over nothing. Asked last before a save. */
+async function hasSeenAll(app: App, file: TFile): Promise<boolean> {
+  if (!(await isAsKnown(app, file))) return false;
+  const disk = await readNow(app, file);
+  return inSource(app, file).every((v) => baseOf(v) === undefined || baseOf(v) === disk);
+}
+
+/**
+ * Wait until they have. Obsidian passes over what another program writes while it saves the same note, and its editor stays
+ * behind the file until the next write from outside: its own next save then writes over those lines. Told once more that the
+ * file changed, it reads it and merges, as it does at any other moment.
+ */
+async function allSeen(app: App, file: TFile): Promise<boolean> {
+  for (let i = 1; i <= SEEN_TRIES; i++) {
+    if (await hasSeenAll(app, file)) return true;
+    if (i % TELL_EACH === 0 && (await isAsKnown(app, file))) app.vault.trigger('modify', file);
     await new Promise((resolve) => { window.setTimeout(resolve, SEEN_MS); });
   }
   return false;
@@ -197,9 +266,13 @@ async function saveNow(app: App, file: TFile, known?: string): Promise<void> {
   }
 }
 
-/** Save what is in the editors of a note. False when they do not get to the same words: then nothing is saved here, and Obsidian does it. */
+/**
+ * Save what is in the editors of a note. False when they do not get to the same words, or do not get to see what is on
+ * disk: then nothing is saved here, and Obsidian does it. Until 0.16.0 the disk was not looked at, and a line that a sync
+ * wrote in that moment was written over (8 of 60).
+ */
 export async function saveEditors(app: App, file: TFile): Promise<boolean> {
-  if (!(await alike(app, file))) return false;
+  if (!(await alike(app, file)) || !(await allSeen(app, file)) || !areAlike(app, file)) return false;
   await saveNow(app, file);
   return true;
 }
@@ -274,7 +347,7 @@ export async function writeNote(app: App, file: TFile, change: (text: string) =>
   let disk = await app.vault.read(file);
   if (disk !== shown && asShown(disk) !== shown) {
     // The editor is ahead by what was typed since the last save.
-    if (!(await isAsKnown(app, file))) return false;
+    if (!(await allSeen(app, file))) return false;
     if (!areAlike(app, file)) return writeNote(app, file, change, as);
     shown = view.getViewData();
     await saveNow(app, file);
@@ -311,7 +384,7 @@ export async function writeNote(app: App, file: TFile, change: (text: string) =>
     // knows the new time of a file some milliseconds before its editor has the new words (6 of 200, 2026-12-24).
     // But when another save of this editor was quicker, our words are there, and taking them back would undo that one.
     const isKnown = await isAsKnown(app, file);
-    const now = await app.vault.read(file);
+    const now = await readNow(app, file);
     const isOurs = [after, editor.getValue()].includes(asShown(now));
     if (!isOurs && (!isKnown || now !== disk)) {
       takeBack();

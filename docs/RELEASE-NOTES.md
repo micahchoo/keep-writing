@@ -1,3 +1,31 @@
+# 0.16.0
+
+- **Ask me this on another day** is a new command. Some questions come too early: "is the new job good?" is a question for the spring. Put the cursor on a question with nothing under it, run the command, and pick a day or type one, such as "in 3 weeks", "monday" or "12 march". On that day the question opens your new daily note, in place of a question by chance.
+- **Ask my own…** has the same for a new question. Type it and choose **On another day**. The question goes into the daily note with its day, and your cursor stays where you write.
+- Nothing piles up while you are away. One question comes back with each new daily note, the one with the latest day first. There is no count and no reminder. In the draw, one such question is a row of its own.
+- A question comes back one time. When you leave it open again, it is a question like any other: give it another day, let it go, or do nothing. When you answer it before its day, it does not come. When you do not want it, let it go: if you only delete it from the daily note, it comes with the next one.
+- The day is one line in the question, `> due: 2027-03-12`. It works without AI, and you can read it and change it without this plugin.
+- Until now, the plugin wrote such a line when a line of a bank had `due: +7d` or a date in it, and nothing read it. Those days count now. If you have open questions with a day that is over, they come back one at a time.
+- The list of questions you left open says when a question comes back.
+- The question that opens a daily note no longer comes when you have begun to write there. **Draw a question** gives you one. Until now, it could land in the middle of the word that you typed. When you wait, it stands below the line that your cursor is on.
+- When you graduate a thread, a question that waits for its day stays in the daily note.
+- When a sync wrote a line while the plugin saved the same note, the editor could stay behind the file, and the next save wrote over that line. The plugin now makes sure that the editor has read the file before it saves.
+- When today's note takes some seconds to open, the plugin now waits until it is read. Until now, after 3 seconds it said that the question was there already, asked nothing, and could put the text of the note that you came from into today's note.
+- What you type while a note opens is not lost when that note does not open, or when you close it: a message shows your words.
+- The Delete key, in the moment before the cursor is in place, no longer takes the first letter of today's note.
+- Links and pictures in a text that is quoted from a note in another folder now lead to the same place as before. This is so for old answers in a fold and for paragraphs that you are asked about.
+- `10 m ^2` at the end of a paragraph is now quoted whole, and so is each line of code and of a formula.
+
+Known limits:
+
+- An old answer that you never finished has no link to its question. It comes along only when you start from it.
+- When you change the old answer later, its copy in the fold does not change.
+- When a sync writes the daily note in the moment in which Obsidian saves it, a line from that sync can still be lost. This occurs in Obsidian without the plugin too.
+- Letters that a keyboard puts together, as for Chinese or on many phones, are not held back in the first moment. They can still go to the top of the note. The same is so for text that you paste in that moment.
+- You type the day in English words or as 2027-03-12.
+
+Tested in phone emulation. Not tested with a real phone or with a real screen reader.
+
 # 0.15.0
 
 - **Answer this question again** is a new command. Put the cursor in an old answer and run it: the same question goes into today's note, and what you wrote before is folded in it. The fold is closed, so you can write first and look later. Until now an answered question was done, and to answer it again you had to find and copy your old words by hand.

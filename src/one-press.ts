@@ -17,16 +17,19 @@ export function windowsOf(app: App): Set<Window> {
 
 /**
  * Until the key of this press is let go of, and until the time for a second click is over, it does nothing more in any window.
+ * `enter` holds back a second Enter in that time too: a press in a hurry, like the second click.
  * Obsidian sees a click before we do, and makes the pane under it the active one: `secondClick` is there to set that right.
  */
-export function endPress(app: App, secondClick: () => void = () => {}): void {
+export function endPress(app: App, secondClick: () => void = () => {}, { enter = false } = {}): void {
   const windows = windowsOf(app);
   const stop = (e: Event): void => {
     e.preventDefault();
     e.stopImmediatePropagation();
   };
+  const since = Date.now();
   const onKey = (e: KeyboardEvent): void => {
-    if (e.type === 'keydown' && e.repeat) stop(e);
+    const isHasty = enter && e.key === 'Enter' && Date.now() - since < SECOND_CLICK_MS;
+    if (isHasty || (e.type === 'keydown' && e.repeat)) stop(e);
     else for (const win of windows) for (const type of KEYS) win.removeEventListener(type, onKey, true);
   };
   const onClick = (e: MouseEvent): void => {

@@ -21,7 +21,7 @@
 
 import type { App, TFile } from 'obsidian';
 import { normalizePath } from 'obsidian';
-import { answerText, askAt, askWithId, idStands, asksIn, asksOf, findAnswer, insertAsk, headingReason, insertFirstAsk, keptId, markAnswered, parseAsks, pickAnswer, questionsAbout, standingAsks } from './asks';
+import { answerText, askAt, askWithId, idStands, asksIn, asksOf, findAnswer, insertAsk, headingReason, insertFirstAsk, keptId, markAnswered, parseAsks, pickAnswer, questionsAbout, sameAsks, standingAsks } from './asks';
 import type { Ask, AskOptions, FindLine, Marked, PickedAnswer, StandingAsk } from './asks';
 import { CUSTOM_BANK, bankJar, bankNotes, drawMany, isBankNote, loadBank, parseBankLine, parseDue, pickBankQuestion, questionAt } from './bank';
 import type { BankQuestion, Drawn, JarCounts } from './bank';
@@ -31,9 +31,14 @@ import type { Pointed, Question } from './answers-before';
 import { answeredBy, saysItAnswers } from './links';
 import { NOTE_CHANGED, addressSource } from './blocks';
 import { runClosing } from './closing';
-import { letGo, putBack, stillOpen } from './left-open';
+import { dayIn } from './daily';
+import { sayDay } from './day-words';
+import { dueOn } from './due';
+import type { DueAsk, DueNow } from './due';
+import { letGo, putBack, setDay, stillOpen } from './left-open';
 import type { LeftAsk } from './left-open';
-import { openView, staysWritten } from './note-write';
+import { staysWritten, textNow } from './note-write';
+import { quotedIn } from './quoted-links';
 import { CRAFT_LENS, FOLLOW_UP_LENS, INVITATION_LENS, STANCE, lensText } from './lens';
 import { graduate } from './graduation';
 import type { Graduated, PieceChoice } from './graduation';
@@ -90,6 +95,8 @@ export interface InterviewSurface {
 /** What a draw found, and what the jars held while it looked. */
 export interface Drawing {
   drawn: Drawn[];
+  /** A question that waited for this day, or for one before it. */
+  back: DueAsk | null;
   jars: JarCounts;
   /** The Target's name when the day is spent on one thing; null while roaming. */
   target: string | null;
@@ -171,6 +178,8 @@ export interface FollowUps extends Composed<string> {
 export interface Again extends Question {
   /** The words it was asked about, when it came from the owner's own. Without them it can say nothing: "who told you that?" */
   about: string;
+  /** The note those words are copied from, or null. */
+  aboutIn: TFile | null;
   pointed: Pointed;
 }
 
@@ -234,6 +243,21 @@ const TEXT_CHANGED = 'This text was changed or deleted meanwhile, so nothing was
 /** Asked about an old text when its reader has no question of their own. */
 export const STRANGER_QUESTION = 'what do you want to say to the person who wrote this?';
 
+/** What setting a day does, and what ends it. */
+const comesBack = (day: string): string => `It comes back on ${sayDay(day)}, or with a later daily note, if nothing is written under it by then.`;
+
+/** A new daily note does not wait longer for the reading of the old ones. The draw still has what was not found by then. */
+const SEED_WAIT_MS = 500;
+
+/** Whoever is at a new note (written-in.ts). */
+export interface Writing {
+  /** Whether they have begun to write in it. */
+  readonly is: boolean;
+  /** Until the note is in its pane. */
+  opened: () => Promise<void>;
+}
+const NOBODY: Writing = { is: false, opened: () => Promise.resolve() };
+
 export const REVISIT_FALLBACK = 'what would you write under this now?';
 
 /**
@@ -289,20 +313,87 @@ export class Interview {
    */
   async draw(sitting: TFile, count: number = DRAW_COUNT): Promise<Drawing> {
     const target = readTarget(this.app, sitting);
-    const ctx = await this.context(sitting);
+    const due = await this.due(sitting);
+    const back = target ? null : due.back[0] ?? null;
+    const ctx = await this.context(sitting, due.keys);
     // The pick-up takes the first of the `count` rows, never an extra one:
     // the owner is choosing, not shopping.
     const place = await this.offeredPlace(sitting);
     const at = place?.paragraph ?? null;
     const pickUp = at && !ctx.skipped.has(at.key) ? at : null;
     if (pickUp) ctx.skipped.add(pickUp.key);
-    const { drawn, jars } = await drawMany(ctx, target, count - (pickUp ? 1 : 0));
+    const { drawn, jars } = await drawMany(ctx, target, count - (pickUp ? 1 : 0) - (back ? 1 : 0));
     return {
       drawn: pickUp ? [{ source: pickUp, pickUp: true }, ...drawn] : drawn,
       jars,
+      back,
       target: target?.basename ?? null,
       place: at && !pickUp ? null : place,
     };
+  }
+
+  // -------------------------------------------------------------------------
+  // A question that comes back on its day (due.ts)
+
+  /** A note made ahead takes nothing before its day has come. */
+  private due(sitting: TFile): Promise<DueNow> {
+    const [day = ''] = [dayIn(this.app, this.host.settings.sittingsFolder)(sitting), dayStamp(new Date())].sort();
+    return dueOn(this.app, this.host.settings, day);
+  }
+
+  /** A question of an earlier note as it is asked in this one: with its day, the words it is about, and the answers from before. */
+  private async asked(back: DueAsk, into: TFile): Promise<{ question: string; source: Ref; opts: AskOptions }> {
+    const { sittingsFolder, bankFolder } = this.host.settings;
+    const { question, sourceRef, file, due } = back;
+    const ask = sameAsks(standingAsks(await textNow(this.app, file)), back).at(-1);
+    const written = parseRef(sourceRef) ?? { path: sourceRef };
+    const at = resolveRef(this.app, written, file.path);
+    const source = at ? refOf(at.file, at.blockId) : written;
+    const isBank = !!at?.file.path.startsWith(`${bankFolder}/`);
+    const [about, aboutIn] = ask?.pasted ? [ask.pasted, file] : isBank || !at ? ['', file] : [(await paragraphAt(this.app, source, sittingsFolder))?.text ?? '', at.file];
+    const folds = foldsOf(await answersBefore(this.app, this.host.settings, { question, source, key: keyOfRef(this.app, written, file.path) }, into));
+    return { question, source, opts: { due, ...(about ? { paste: quotedIn(this.app, about, aboutIn, into) } : {}), folds } };
+  }
+
+  /** Ask it in this Sitting. The one that opens the note can be this very question: then that Ask is handed back, for the cursor to go there. */
+  async askBack(sitting: TFile, back: DueAsk): Promise<Ask | null> {
+    const { question, source, opts } = await this.asked(back, sitting);
+    const same = { question, source, key: keyOfRef(this.app, source, sitting.path) };
+    const here = standingAsks(await textNow(this.app, sitting)).filter((a) => isQuestion(this.app, a, sitting, same, this.host.settings.bankFolder)).at(-1);
+    if (here) return here;
+    await this.ask(sitting, question, source, opts);
+    return null;
+  }
+
+  /** The open question that the line is on, or under, to be given a day. It refuses by throwing, in one line the owner reads. */
+  openAt({ file, line, document }: Picked): LeftAsk {
+    if (!isSitting(file, this.host.settings.sittingsFolder)) throw new Refused('Open the daily note that holds the question first.');
+    const ask = standingAsks(document).find((a) => a.callout.start <= line && line < a.answer.end);
+    if (!ask) throw new Refused('Put the cursor on a question, then try again.');
+    const same = sameAsks(standingAsks(document), ask);
+    const nth = { at: same.findIndex((a) => a.callout.start === ask.callout.start), of: same.length };
+    const left: LeftAsk = { key: '', question: ask.question, sourceRef: ask.sourceRef, file, about: '', nth, ...(ask.due ? { due: ask.due } : {}) };
+    stillOpen(document, left);
+    return left;
+  }
+
+  /** Whether there is one. Writes nothing. */
+  hasOpenAt(picked: Picked): boolean {
+    try {
+      return !!this.openAt(picked);
+    } catch {
+      return false;
+    }
+  }
+
+  /** The owner wants it on another day. It stays where it is, and can be answered there before. Null: on no day. */
+  async setDay(ask: LeftAsk, day: string | null): Promise<void> {
+    await setDay(this.app, this.standing(ask), day);
+    // What is said is read back: another note can hold the same question.
+    const [now] = sameAsks((await dueOn(this.app, this.host.settings, dayStamp(new Date()))).all, ask);
+    if (day === null) this.surface.notice(now ? `The day is gone from this question. The same question in ${now.file.basename} still has one.` : 'This question does not come back by itself now.');
+    else if (!now) this.surface.notice(`The day is in the note, but the question does not come back: it was answered or asked again after ${ask.file.basename}.`);
+    else this.surface.notice(now.due === day ? comesBack(day) : `The day is in the note. The same question in ${now.file.basename} has a day too, and that one counts. ${comesBack(now.due)}`);
   }
 
   // -------------------------------------------------------------------------
@@ -368,20 +459,34 @@ export class Interview {
    * owner has been working in is never touched. The Closing move the template
    * carries in under its own heading does not count as written-in: that is
    * what `insertFirstAsk` asks `asksInSection` rather than `parseAsks`.
+   *
+   * And nothing goes in once somebody has begun to write: the page is not blank then. A question that waited for this day
+   * is a row of the draw, and comes with the next note.
    */
-  async seed(sitting: TFile): Promise<boolean> {
+  async seed(sitting: TFile, written: Writing = NOBODY): Promise<boolean> {
     const target = readTarget(this.app, sitting);
-    const ctx = await this.context(sitting);
+    // One that waited for this day comes first: one a day, so that nothing piles up while nobody was here.
+    const due = await Promise.race([this.due(sitting).catch(() => null), new Promise<null>((resolve) => { window.setTimeout(() => { resolve(null); }, SEED_WAIT_MS); })]);
+    const [back] = target ? [] : due?.back ?? [];
+    if (back) {
+      const { question, source, opts } = await this.asked(back, sitting);
+      await written.opened();
+      const wrote = await insertFirstAsk(this.app, sitting, question, source, opts, () => written.is);
+      if (wrote) this.surface.notice(`The question in ${sitting.basename} is one you wanted back.`);
+      return wrote;
+    }
+    const ctx = await this.context(sitting, due?.keys);
     const question = pickBankQuestion(await bankJar(ctx, target), ctx.bankFolder, ctx.bankWeights);
     if (!question) return false;
-    const due = question.due ? parseDue(question.due, new Date()) : null;
-    return insertFirstAsk(this.app, sitting, question.text, question.ref, due ? { due } : {});
+    const day = question.due ? parseDue(question.due, new Date()) : null;
+    await written.opened();
+    return insertFirstAsk(this.app, sitting, question.text, question.ref, day ? { due: day } : {}, () => written.is);
   }
 
   /** What the Draw reads the vault through, with this Sitting's Asks already placed. */
-  private async context(sitting: TFile) {
+  private async context(sitting: TFile, waiting: Iterable<string> = []) {
     const { sittingsFolder, bankFolder, writingFolders, bankWeights } = this.host.settings;
-    const placed = new Set<string>();
+    const placed = new Set<string>(waiting);
     for (const a of await asksOf(this.app, sitting)) {
       const ref = parseRef(a.sourceRef);
       const key = ref && keyOfRef(this.app, ref, sitting.path);
@@ -438,7 +543,7 @@ export class Interview {
    * because the owner pressed New question (keep-writing-sole-authorship.md).
    * A note at the Custom path that is not a bank is the owner's, and refused.
    */
-  async askOwn(sitting: TFile, typed: string): Promise<void> {
+  async askOwn(sitting: TFile, typed: string, day: string | null = null): Promise<void> {
     const line = typed.replace(/\s+/g, ' ').trim().replace(/^(?:[-*+]|\d+[.)])\s+/, '');
     const parts = parseBankLine(line);
     if (!parts.text) {
@@ -459,6 +564,13 @@ export class Interview {
     if (!held) await this.app.vault.process(file, (data) => `${data}${data === '' || data.endsWith('\n') ? '' : '\n'}- ${line}\n`);
     const due = parts.due ? parseDue(parts.due, new Date()) : null;
     const folds = held ? await this.foldsFor(sitting, { text: parts.text, ref, key: `${file.path}#^${ref.blockId ?? ''}` }) : [];
+    if (day !== null) {
+      // For another day: the cursor stays where the owner writes.
+      await this.surface.settle(sitting);
+      await insertAsk(this.app, sitting, parts.text, ref, { due: day, folds });
+      this.surface.notice(`Your question is in ${sitting.basename}. ${comesBack(day)}`);
+      return;
+    }
     await this.ask(sitting, parts.text, ref, { ...(due ? { due } : {}), folds });
   }
 
@@ -575,7 +687,7 @@ export class Interview {
       return false;
     }
     const { ref, text } = address;
-    const opts: AskOptions = { paste: text };
+    const opts: AskOptions = { paste: quotedIn(this.app, text, source.file, into) };
     const due = candidate.dueDays !== undefined ? parseDue(`+${candidate.dueDays}d`, new Date()) : null;
     if (due) opts.due = due;
     await this.ask(into, candidate.question, ref, opts);
@@ -644,7 +756,7 @@ export class Interview {
     const source = at ? refOf(at.file, at.blockId) : written;
     const isBank = !!at?.file.path.startsWith(`${bankFolder}/`);
     const about = ask.pasted || (isBank ? '' : (await paragraphAt(this.app, source, sittingsFolder))?.text ?? '');
-    return { question: ask.question, source, key: keyOfRef(this.app, written, file.path), about, pointed: { file, document } };
+    return { question: ask.question, source, key: keyOfRef(this.app, written, file.path), about, aboutIn: ask.pasted ? file : at?.file ?? null, pointed: { file, document } };
   }
 
   /** The same for a text that was read on its page: the answer it is a part of is looked for in the note as it is now. */
@@ -668,11 +780,11 @@ export class Interview {
   async answerAgain(sitting: TFile, again: Again): Promise<Ask | null> {
     const into = this.now(sitting);
     if (!into) throw new Refused(`${sitting.basename} is gone, so the question was not asked.`);
-    const text = openView(this.app, into)?.getViewData() ?? (await this.app.vault.cachedRead(into));
+    const text = await textNow(this.app, into);
     const here = standingAsks(text).filter((a) => isQuestion(this.app, a, into, again, this.host.settings.bankFolder)).at(-1);
     if (here) return here;
     const folds = foldsOf(await answersBefore(this.app, this.host.settings, again, into, again.pointed));
-    await this.ask(into, again.question, again.source, { ...(again.about ? { paste: again.about } : {}), folds });
+    await this.ask(into, again.question, again.source, { ...(again.about ? { paste: again.aboutIn ? quotedIn(this.app, again.about, again.aboutIn, into) : again.about } : {}), folds });
     return null;
   }
 
@@ -842,7 +954,7 @@ export class Interview {
   async answerStands(answer: KeptAnswer, read: string): Promise<Standing> {
     const file = this.now(answer.file);
     if (!file) return 'gone';
-    const content = openView(this.app, file)?.getViewData() ?? (await this.app.vault.cachedRead(file));
+    const content = await textNow(this.app, file);
     const ask = askWithId(content, answer.id, answer);
     if (!ask) return 'gone';
     return flat(answerText(content, ask)) === flat(read) ? 'same' : 'changed';
@@ -874,7 +986,7 @@ export class Interview {
     const file = this.now(ask.file);
     if (!file) return `${ask.file.basename} is gone, and the question with it.`;
     try {
-      stillOpen(openView(this.app, file)?.getViewData() ?? (await this.app.vault.cachedRead(file)), ask);
+      stillOpen(await textNow(this.app, file), ask);
       return null;
     } catch (e) {
       return refusalLine(e);

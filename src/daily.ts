@@ -126,7 +126,8 @@ export function namedDayIn(app: App, folder: string): (file: TFile) => string | 
 export const isNewDay = (app: App, file: TFile, folder: string, today: string, now = Date.now()): boolean =>
   !isTemplate(app, file.path) && (isNamedNow(app, file, folder, now) || (dayIn(app, folder)(file) >= today && !isCopyName(file.basename)));
 
-function isNamedNow(app: App, file: TFile, folder: string, now: number): boolean {
+/** Whether it has the name that the Daily notes plugin gives today. */
+export function isNamedNow(app: App, file: TFile, folder: string, now: number): boolean {
   const daily = dailyNotesOf(app);
   return daily?.folder === folder && file.path === `${folder}/${(moment as unknown as (ms: number) => { format(as: string): string })(now).format(daily.format)}.md`;
 }

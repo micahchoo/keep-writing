@@ -11,12 +11,12 @@
 // What changes while the list is open is read again: the one note, some moments later, from the editor when it is there.
 
 import type { App, TFile } from 'obsidian';
-import { sameAsks, standingAsks, withLetGo, withoutLetGo } from './asks';
+import { sameAsks, standingAsks, withDue, withLetGo, withoutLetGo } from './asks';
 import type { AskState, StandingAsk } from './asks';
 import { dayIn, isCopyName, isTemplate } from './daily';
 import { GRADUATED, RECORD, recordIn } from './graduation-record';
 import { answeredKeys } from './links';
-import { openView, staysWritten, writeNote } from './note-write';
+import { openView, staysWritten, textNow, writeNote } from './note-write';
 import { excerptOf } from './place';
 import { Refused } from './refusal';
 import { formatRef, keyOfRef, linksNamed, parseRef, resolveRef } from './refs';
@@ -33,11 +33,15 @@ export interface LeftAsk {
   about: string;
   /** It was asked again, and is answered in another note. */
   again?: true;
+  /** The day that it is to come back on (due.ts). */
+  due?: string;
+  /** Which one it is, of those that are the same in its note. Without it, the last that is open. */
+  nth?: { at: number; of: number };
 }
 
 /** What one daily note says. */
 export interface DayFacts {
-  asks: (Pick<LeftAsk, 'key' | 'question' | 'sourceRef' | 'about' | 'again'> & { state: AskState })[];
+  asks: (Pick<LeftAsk, 'key' | 'question' | 'sourceRef' | 'about' | 'again' | 'due'> & { state: AskState })[];
   /** The questions that this note closes, for its own day and the days before. */
   closes: string[];
 }
@@ -94,7 +98,7 @@ const EXCERPT = 90;
 const ID_AT_END = /(?:^|\s)\^([A-Za-z0-9-]+)\s*$/;
 
 /** The Bank questions with a role, such as the one a daily note closes with: a template asks them every day, and yesterday's is over. */
-async function closingKeys(app: App, bankFolder: string): Promise<Set<string>> {
+export async function closingKeys(app: App, bankFolder: string): Promise<Set<string>> {
   const keys = new Set<string>();
   for (const file of app.vault.getMarkdownFiles()) {
     if (!file.path.startsWith(`${bankFolder}/`) || !app.metadataCache.getFileCache(file)?.tags?.some((t) => t.tag.startsWith('#role/'))) continue;
@@ -108,7 +112,7 @@ async function closingKeys(app: App, bankFolder: string): Promise<Set<string>> {
   return keys;
 }
 
-function factsOf(app: App, file: TFile, text: string, { bankFolder }: Folders, closing: ReadonlySet<string>): DayFacts {
+export function factsOf(app: App, file: TFile, text: string, { bankFolder }: Folders, closing: ReadonlySet<string>): DayFacts {
   const lines = text.split('\n');
   const isBank = (key: string): boolean => key.startsWith(`${bankFolder}/`);
   // One line of a bank is one question, also when its words were put better since. A paragraph has many.
@@ -128,7 +132,7 @@ function factsOf(app: App, file: TFile, text: string, { bankFolder }: Folders, c
   };
   const asks = standingAsks(text).flatMap((ask) => {
     const key = keyOf(ask.question, ask.sourceRef);
-    return closing.has(key) ? [] : [{ key, question: ask.question, sourceRef: ask.sourceRef, state: ask.state, about: excerptOf(ask.pasted || cited(ask.sourceRef), EXCERPT), ...(ask.again ? { again: ask.again } : {}) }];
+    return closing.has(key) ? [] : [{ key, question: ask.question, sourceRef: ask.sourceRef, state: ask.state, about: excerptOf(ask.pasted || cited(ask.sourceRef), EXCERPT), ...(ask.again ? { again: ask.again } : {}), ...(ask.due ? { due: ask.due } : {}) }];
   });
   const cache = app.metadataCache.getFileCache(file);
   // "A source is answered when any block carries an `answers` link to it": so for a bank, whose source is one question.
@@ -146,9 +150,6 @@ function factsOf(app: App, file: TFile, text: string, { bankFolder }: Folders, c
   });
   return { asks, closes: [...asks.filter((a) => a.state !== 'open').map((a) => a.key), ...linked, ...out, ...old] };
 }
-
-/** The text of a note as its owner sees it: what is typed and not saved yet counts. */
-const textNow = async (app: App, file: TFile): Promise<string> => openView(app, file)?.getViewData() ?? app.vault.cachedRead(file);
 
 /** No work goes on longer than this without a break for the keys of whoever is typing. */
 const SLICE_MS = 8;
@@ -326,10 +327,13 @@ const PAUSE_MS = 150;
 /** Pure: that question in this text, when it is still open; the last, when it stands there twice. Else why not, for the owner. */
 export function stillOpen(text: string, ask: LeftAsk): StandingAsk {
   const same = sameAsks(standingAsks(text), ask);
-  const open = same.filter((a) => a.state === 'open').at(-1);
-  if (open) return open;
   const { basename } = ask.file;
-  if (same.some((a) => a.state === 'let go')) throw new Refused(`This question was let go already, in ${basename}.`);
+  const { nth } = ask;
+  if (nth && same.length > 1 && nth.of !== same.length) throw new Refused(`This question stands in ${basename} more than once, and the note changed. Nothing was changed. Try again.`);
+  const meant = nth ? same.slice(nth.at, nth.at + 1) : same;
+  const open = meant.filter((a) => a.state === 'open').at(-1);
+  if (open) return open;
+  if (meant.some((a) => a.state === 'let go')) throw new Refused(`This question was let go already, in ${basename}.`);
   throw new Refused(same.length ? `There are words under this question now, in ${basename}. Nothing was changed.` : `This question is not in ${basename} any more. Nothing was changed.`);
 }
 
@@ -370,4 +374,14 @@ export async function putBack(app: App, ask: LeftAsk): Promise<void> {
     if (done || same.length) return text;
     throw new Refused(`This question is not in ${ask.file.basename} any more. Nothing was changed.`);
   }, (same) => same.length > 0 && !same.some((a) => a.state === 'let go'));
+}
+
+/** Set the day that a question comes back on, or take it away with null. Refuses when it is not open by now. */
+export async function setDay(app: App, ask: LeftAsk, day: string | null): Promise<void> {
+  await change(app, ask, (text) => {
+    const meant = stillOpen(text, ask);
+    // The same question twice is one question, with one day. From the bottom up: the lines above stay where they are.
+    return sameAsks(standingAsks(text), ask).filter((a) => a.state === 'open').reverse()
+      .reduce((now, a) => withDue(now, a, a.callout.start === meant.callout.start ? day : null), text);
+  }, (same) => same.filter((a) => a.state === 'open').every((a) => !a.due || a.due === day) && (day === null || same.some((a) => a.due === day)));
 }

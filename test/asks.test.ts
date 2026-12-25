@@ -98,14 +98,14 @@ describe('from-lines written before the two jars', () => {
 describe('revisit asks', () => {
   const ref = 'Pieces/2021-feeling-through-the-cities-koramangala#^p-004';
 
-  test('appendAsk with paste quotes the paragraph under the from-line, before due', () => {
+  test('appendAsk with paste quotes the paragraph under the from-line, after due: below them it would run on in the quote', () => {
     const { text, cursorLine } = appendAsk('## Asked\n', 'what did the buffaloes see that you left out?', ref, {
       paste: 'The buffaloes did not look up.\nThe procession went past.',
       due: '2026-09-20',
     });
     expect(text).toBe(
       '## Asked\n\n> [!ask] what did the buffaloes see that you left out?\n' +
-        `> from [[${ref}]]\n> > The buffaloes did not look up.\n> > The procession went past.\n> due: 2026-09-20\n\n`,
+        `> from [[${ref}]]\n> due: 2026-09-20\n> > The buffaloes did not look up.\n> > The procession went past.\n\n`,
     );
     expect(text.split('\n')[cursorLine]).toBe('');
   });

@@ -71,9 +71,9 @@ export class ChoiceModal<T> extends SuggestModal<Choice<T>> {
     if (foot) this.resultContainerEl.after(createDiv({ text: foot, cls: 'kw-around' }));
   }
 
-  /** The Enter that opened this list, still held down, is not a choice from it. */
+  /** The Enter that opened this list, still held down, is not a choice from it, nor is the second click of a double click. */
   override selectSuggestion(choice: Choice<T>, evt: MouseEvent | KeyboardEvent): void {
-    if ('repeat' in evt && evt.repeat) return;
+    if ('repeat' in evt ? evt.repeat : evt.detail > 1) return;
     super.selectSuggestion(choice, evt);
   }
 
@@ -105,15 +105,16 @@ function renderChoice<T>(choice: Choice<T>, el: HTMLElement): void {
 }
 
 /** What Ask my own hands back: a question off the shelf, or the words for a new one. */
-export type OwnPick = { kind: 'shelf'; question: BankQuestion } | { kind: 'new'; words: string };
+export type OwnPick = { kind: 'shelf'; question: BankQuestion } | { kind: 'new' | 'later'; words: string };
 
-/** Rows shown at once; the last is kept for New question. */
+/** Rows shown at once; the last two are kept for a question that is new. */
 const SHELF_ROWS = 50;
 
 /**
  * Ask my own (CONTEXT.md): search every Bank question, or, when nothing fits,
- * make the words typed a new one. New question is the last row whenever
- * anything is typed, so it is there even when a match is close but not right.
+ * make the words typed a new one. New question stands after the matches whenever
+ * anything is typed, so it is there even when a match is close but not right; and
+ * after it the same for another day.
  */
 export class AskOwnModal extends SuggestModal<Choice<OwnPick>> {
   constructor(
@@ -130,9 +131,9 @@ export class AskOwnModal extends SuggestModal<Choice<OwnPick>> {
   getSuggestions(query: string): Choice<OwnPick>[] {
     const words = query.replace(/\s+/g, ' ').trim();
     const rows: Choice<OwnPick>[] = matchShelf(this.shelf, words)
-      .slice(0, words ? SHELF_ROWS - 1 : SHELF_ROWS)
+      .slice(0, words ? SHELF_ROWS - 2 : SHELF_ROWS)
       .map(shelvedChoice);
-    if (words) rows.push({ value: { kind: 'new', words }, title: `New question: ${words}`, note: `kept in ${this.customPath}` });
+    if (words) rows.push({ value: { kind: 'new', words }, title: `New question: ${words}`, note: `kept in ${this.customPath}` }, { value: { kind: 'later', words }, title: `On another day: ${words}`, note: 'you pick the day, and go on writing' });
     return rows;
   }
 

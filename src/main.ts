@@ -34,7 +34,8 @@ import { doctorLine, runDoctor, skippedLines } from './doctor';
 import type { Finding } from './doctor';
 import type { Choice } from './modals';
 import { sittingName } from './paragraphs';
-import { openView, saveEditors } from './note-write';
+import { hasLoaded, openView, saveEditors } from './note-write';
+import { WrittenIn } from './written-in';
 import { RETURN_TO, answerCursor, cursorAt, spotAt } from './place';
 import type { Cursor, Found } from './place';
 import { LeftOpenModal } from './left-open-modal';
@@ -52,7 +53,10 @@ import { TypedAhead } from './typed-ahead';
 import type { KeepWritingSettings, ReadSettings } from './settings';
 import { isSitting } from './target';
 import { findServers as probeServers } from './endpoint';
-import { DAY_FORMAT, dailyNotesOf, isNewDay, sharesDailyFolder } from './daily';
+import { DayModal } from './day-modal';
+import { sayDay } from './day-words';
+import type { DueAsk } from './due';
+import { DAY_FORMAT, dailyNotesOf, isNamedNow, isNewDay, sharesDailyFolder } from './daily';
 import { SetupModal } from './setup-modal';
 import type { Probe } from './endpoint';
 
@@ -71,6 +75,7 @@ const LEFT_OPEN = 'Show the questions you left open';
 const READ_AGAIN = 'Read an old text again';
 const ANSWER_AGAIN = 'Answer this question again';
 const STOP_QUESTIONS = 'Stop making questions';
+const ON_A_DAY = 'Ask me this on another day';
 const LEAVE = 'Leave a place to return to';
 const LEAVE_WORDS = 'Leave a place, in your own words';
 const RETURN = 'Return to the place you left';
@@ -179,7 +184,7 @@ export default class KeepWritingPlugin extends Plugin {
     await this.loadSettings();
     this.register(() => { this.unloaded = true; });
     this.model = this.buildModel();
-    this.ahead = new TypedAhead(this.app);
+    this.ahead = new TypedAhead(this.app, (words) => { new Notice(`What you typed is not in a note, because the note was not open. Your words: “${words}”`, 0); });
     this.register(() => { this.ahead.end(); });
     this.interview = new Interview(this, {
       placeCursor: (file, find) => this.placeCursor(file, find),
@@ -231,7 +236,8 @@ export default class KeepWritingPlugin extends Plugin {
       this.registerEvent(
         this.app.vault.on('create', (file) => {
           if (file instanceof TFile && isSitting(file, this.settings.sittingsFolder) && isNewDay(this.app, file, this.settings.sittingsFolder, dayStamp(new Date()))) {
-            this.run(() => this.interview.seed(file));
+            const written = new WrittenIn(this.app, file);
+            this.run(() => this.interview.seed(file, written).finally(() => { written.stop(); }));
           }
         }),
       );
@@ -273,6 +279,14 @@ export default class KeepWritingPlugin extends Plugin {
       icon: 'repeat-2',
       editorCallback: (editor, view) => {
         if (view instanceof MarkdownView) this.answerAgain(view, editor.getCursor().line);
+      },
+    });
+    this.addCommand({
+      id: 'ask-on-a-day',
+      name: ON_A_DAY,
+      icon: 'calendar-clock',
+      editorCallback: (editor, view) => {
+        if (view instanceof MarkdownView) this.askOnADay(view, editor.getCursor().line);
       },
     });
     this.addCommand({ id: 'stop-questions', name: STOP_QUESTIONS, icon: 'circle-stop', callback: () => this.say(this.asking.stopAll()) });
@@ -342,6 +356,7 @@ export default class KeepWritingPlugin extends Plugin {
           );
           // In today's note the answer is there to go on in.
           if (!isTodaysNote(this.app, file, this.settings.sittingsFolder, new Date()) && this.interview.hasAnswerAt(picked)) actions.push({ title: ANSWER_AGAIN, icon: 'repeat-2', run: () => this.answerAgain(view, at) });
+          if (this.interview.hasOpenAt(picked)) actions.push({ title: ON_A_DAY, icon: 'calendar-clock', run: () => this.askOnADay(view, at) });
           actions.push({ title: GRADUATE, icon: 'sprout', run: () => this.run(() => this.graduateThreads()) });
         }
         if (this.asking.requests.list().length) actions.push({ title: SHOW_QUESTIONS, icon: 'messages-square', run: () => this.run(() => this.asking.open()) });
@@ -418,14 +433,17 @@ export default class KeepWritingPlugin extends Plugin {
   private async drawQuestion(): Promise<void> {
     const sitting = await this.openSitting();
     this.placeNotice.hide();
-    const { drawn, jars, target, place } = await this.interview.draw(sitting);
+    const { drawn, back, jars, target, place } = await this.interview.draw(sitting);
     if (this.unloaded) return;
     // An empty draw still offers Ask my own: that is when the owner needs it most.
-    if (drawn.length === 0 && !place) new Notice(emptyDrawLine(jars, target, this.settings.writingFolders, this.settings.bankFolder));
+    if (drawn.length === 0 && !place && !back) new Notice(emptyDrawLine(jars, target, this.settings.writingFolders, this.settings.bankFolder));
     const where = target ? `only ${target}` : jarsLine(jars);
     // A place with nothing to ask about is gone to, not asked about.
     const only = place && !drawn[0]?.pickUp ? [placeChoice(place)] : [];
-    const rows: Choice<Drawn | Found | typeof OWN | typeof READ | typeof LEFT>[] = [...only, ...drawn.map((d) => drawnChoice(d, place)), OWN_ROW, READ_ROW, LEFT_ROW];
+    const own = drawn.map((d) => drawnChoice(d, place));
+    // The place comes first: it is where the owner stopped.
+    const first = [...only, ...(drawn[0]?.pickUp ? own.splice(0, 1) : [])];
+    const rows: Choice<Drawn | Found | DueAsk | typeof OWN | typeof READ | typeof LEFT>[] = [...first, ...(back ? [backChoice(back)] : []), ...own, OWN_ROW, READ_ROW, LEFT_ROW];
     choose(this.app, rows, where, (pick) => {
       if (pick === OWN) {
         this.run(() => this.askOwn(sitting));
@@ -441,6 +459,13 @@ export default class KeepWritingPlugin extends Plugin {
       }
       if ('place' in pick) {
         this.into(() => this.returnTo(pick, sitting));
+        return;
+      }
+      if ('sourceRef' in pick) {
+        this.into(async () => {
+          const here = await this.interview.askBack(sitting, pick);
+          if (here) await this.moveCursor(sitting, (text) => answerCursor(text, here));
+        });
         return;
       }
       const source = pick.source;
@@ -532,7 +557,8 @@ export default class KeepWritingPlugin extends Plugin {
     if (skipped) new Notice(`${skipped} bank line${skipped === 1 ? ' has' : 's have'} no id and cannot be found. Run "${DOCTOR}".`);
     new AskOwnModal(this.app, shelf, `${this.settings.bankFolder}/${CUSTOM_BANK}`, (pick) => {
       if (pick.kind === 'shelf') this.into(() => this.interview.askShelved(sitting, pick.question));
-      else this.into(() => this.interview.askOwn(sitting, pick.words));
+      else if (pick.kind === 'new') this.into(() => this.interview.askOwn(sitting, pick.words));
+      else new DayModal(this.app, pick.words, dayStamp(new Date()), null, (day) => this.run(() => this.interview.askOwn(sitting, pick.words, day))).open();
     }).open();
   }
 
@@ -573,6 +599,19 @@ export default class KeepWritingPlugin extends Plugin {
     }));
   }
 
+  /** Give the question at the cursor another day, or none. The note and the line are read at the press. */
+  private askOnADay(view: MarkdownView, line: number): void {
+    this.run(async () => {
+      const { file } = view;
+      if (!file) return;
+      const ask = this.interview.openAt({ file, line, document: view.editor.getValue() });
+      const today = dayStamp(new Date());
+      // The day of a question that came back is over.
+      const set = ask.due && ask.due > today ? ask.due : null;
+      new DayModal(this.app, ask.question, today, set, (day) => this.run(() => this.inTurn(() => this.interview.setDay(ask, day)))).open();
+    });
+  }
+
   private async askAgain(sitting: TFile, again: Again): Promise<boolean> {
     await this.showForWriting(sitting);
     const here = await this.interview.answerAgain(sitting, again);
@@ -591,7 +630,7 @@ export default class KeepWritingPlugin extends Plugin {
     if (!sharesDailyFolder(dailyNotesOf(this.app), sittingsFolder)) return this.interview.sitting(null);
     const today = await this.openDailyNote();
     if (isSitting(today, sittingsFolder) && today.path !== active?.path) return today;
-    throw new Refused('Obsidian did not open today’s daily note. Open it, then try again.');
+    throw new Refused(NOT_OPENED);
   }
 
   /**
@@ -766,12 +805,14 @@ export default class KeepWritingPlugin extends Plugin {
     const open = active && shows(active) ? active : workspace.getLeavesOfType('markdown').find(shows);
     if (!open) {
       await workspace.getLeaf(false).openFile(file, { state: { mode: 'source' } });
+      this.ahead.reached(file);
       return;
     }
     const state = open.getViewState();
     if (state.state?.mode !== 'source') await open.setViewState({ ...state, state: { ...state.state, mode: 'source' } });
     await workspace.revealLeaf(open);
     workspace.setActiveLeaf(open, { focus: true });
+    this.ahead.reached(file);
   }
 
   /**
@@ -953,7 +994,7 @@ export default class KeepWritingPlugin extends Plugin {
     if (!isSitting(active, folder) && sharesDailyFolder(daily, folder)) {
       const today = await this.openDailyNote();
       if (isSitting(today, folder)) return today;
-      if (daily?.format !== DAY_FORMAT) throw new Refused('Obsidian did not open today’s daily note. Open it, then try again.');
+      if (daily?.format !== DAY_FORMAT) throw new Refused(NOT_OPENED);
     }
     const sitting = await this.interview.sitting(active);
     if (sitting.path !== active?.path) await this.app.workspace.getLeaf(false).openFile(sitting);
@@ -961,21 +1002,32 @@ export default class KeepWritingPlugin extends Plugin {
   }
 
   /**
-   * Run Obsidian's own "Open today's daily note" and hand back what it opened.
-   * The command is not published API, so it is looked up; missing, or
-   * opening nothing within a few seconds, is null and the caller decides.
+   * Run Obsidian's own "Open today's daily note" and hand back that note, when it is open and all of it is read: until then
+   * its pane still holds the note that was there before. The command is not published API, so it is looked up; missing is
+   * null and the caller decides. Until 0.16.0 whatever was in front after 3 s was taken for today's note.
    */
   private async openDailyNote(): Promise<TFile | null> {
     const commands = (this.app as { commands?: { executeCommandById?: (id: string) => boolean } }).commands;
     if (!commands?.executeCommandById) return null;
-    const { workspace } = this.app;
-    const opened = new Promise<TFile | null>((resolve) => {
-      const ref = workspace.on('file-open', (file) => { workspace.offref(ref); window.clearTimeout(timer); resolve(file); });
-      // Already open elsewhere, the command may only reveal it: no event.
-      const timer = window.setTimeout(() => { workspace.offref(ref); resolve(workspace.getActiveFile()); }, 3000);
-    });
+    const { sittingsFolder } = this.settings;
+    const since = Date.now();
     if (!commands.executeCommandById('daily-notes')) return null;
-    return opened;
+    for (let isSaid = false; Date.now() - since < OPEN_MS;) {
+      const view = this.app.workspace.getActiveViewOfType(MarkdownView);
+      const file = view?.file ?? null;
+      const isToday = isSitting(file, sittingsFolder) && (isNamedNow(this.app, file, sittingsFolder, Date.now()) || isTodaysNote(this.app, file, sittingsFolder, new Date()));
+      if (view && isToday && (await hasLoaded(this.app, view))) {
+        this.ahead.reached(file);
+        return file;
+      }
+      if (this.unloaded) break;
+      if (!isSaid && Date.now() - since > SLOW_MS) {
+        isSaid = true;
+        this.say('Obsidian is still opening today’s note. What you type is held until it is open.');
+      }
+      await new Promise((resolve) => { window.setTimeout(resolve, 15); });
+    }
+    throw new Refused(NOT_OPENED);
   }
 
   private say(message: string): void {
@@ -1116,10 +1168,15 @@ function placeChoice(place: Found): Choice<Found> {
   return { value: place, title: place.says || place.file.basename, note: `where you said to pick up · ${place.file.basename}` };
 }
 
+/** Pure: a question whose day has come. It says which day that was, and not how long ago. */
+function backChoice(back: DueAsk): Choice<DueAsk> {
+  return { value: back, title: back.question, note: `you wanted this one back on ${sayDay(back.due)} · from ${back.file.basename}` };
+}
+
 function drawnChoice(drawn: Drawn, place: Found | null): Choice<Drawn> {
   if (drawn.source.kind === 'question') {
     const parts = [drawn.source.register, formatRef(drawn.source.ref)];
-    if (drawn.due) parts.push(`due ${drawn.due}`);
+    if (drawn.due) parts.push(`comes back on ${drawn.due} if you leave it open`);
     return { value: drawn, title: drawn.source.text, note: parts.join(' · ') };
   }
   const { text, title, meta } = drawn.source;
@@ -1159,7 +1216,8 @@ async function moveCursor(app: App, file: TFile, find: (text: string) => Cursor 
     const view = app.workspace.getActiveViewOfType(MarkdownView);
     // Reading view has no cursor, and its editor does not follow the file: waiting for it was 1.5 s without a sign.
     if (view?.file?.path !== file.path || view.getMode() !== 'source') return false;
-    const at = find(view.editor.getValue());
+    // A pane that is still being filled has the name of this note and the words of another.
+    const at = (await hasLoaded(app, view)) && view.file === file ? find(view.editor.getValue()) : null;
     if (at) {
       const { room } = at;
       if (room) view.editor.replaceRange('\n'.repeat(room.lines), { line: room.line, ch: view.editor.getLine(room.line).length });
@@ -1192,6 +1250,11 @@ async function keepFocus(view: MarkdownView): Promise<void> {
     if (ownerDocument.activeElement === ownerDocument.body) view.contentEl.querySelector<HTMLElement>('.cm-content')?.focus();
   }
 }
+
+/** How long a note may take to open, from a disk that wakes up or a folder in a cloud, and when to say that it does. */
+const OPEN_MS = 25_000;
+const SLOW_MS = 2500;
+const NOT_OPENED = 'Obsidian did not open today’s daily note. Open it, then try again.';
 
 /** A place with no paragraph, or whose paragraph is gone: the end of the note. */
 const NOWHERE = { id: null, excerpt: '' };

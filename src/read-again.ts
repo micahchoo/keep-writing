@@ -9,7 +9,7 @@
 
 import type { App, TFile } from 'obsidian';
 import { askAt, parseAsks } from './asks';
-import { withoutIds } from './blocks';
+import { lessIds, withoutIds } from './blocks';
 import { namedDayIn, isCopyName, isTemplate } from './daily';
 import { MIN_PROSE_WORDS, headingAbove, isFurniture, wordsIn } from './furniture';
 import { answeredInVault } from './links';
@@ -81,7 +81,7 @@ export function pageOf(markdown: string): string[] {
 }
 
 /** Pure: whether a note still has all the words of a text. */
-export const holdsPassage = (text: string, passage: string): boolean => withoutIds(text).includes(passage);
+export const holdsPassage = (text: string, passage: string): boolean => lessIds(text).includes(lessIds(passage));
 
 /** The texts in one note. They are the same each time: a stretch of paragraphs that nothing else stands between, cut into pages. */
 function textsIn(app: App, file: TFile, text: string, { sittingsFolder }: Shelves): { paragraph: Paragraph; words: number }[] {

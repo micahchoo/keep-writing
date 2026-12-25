@@ -28,7 +28,8 @@ const BLOCK_ID = /\s\^([A-Za-z0-9-]+)\s*$/;
  *
  * A thread whose root has no answer is left out: there is nothing to graduate.
  * So is a root `leaveOut` names — the Bookmark, whose answer is where to pick
- * up tomorrow and belongs to no piece.
+ * up tomorrow and belongs to no piece. A question that waits for its day stays in
+ * the daily note, where it is looked for when the day comes.
  */
 export function threadsOf(
   markdown: string,
@@ -40,6 +41,7 @@ export function threadsOf(
   const rootOf = (i: number): number => ancestry(i, parentOf)[0] ?? i;
   const byRoot = new Map<number, Ask[]>();
   asks.forEach((ask, i) => {
+    if (ask.due && !ask.firstParagraph) return;
     const root = rootOf(i);
     byRoot.set(root, [...(byRoot.get(root) ?? []), ask]);
   });

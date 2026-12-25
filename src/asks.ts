@@ -19,7 +19,7 @@ import { STARTS_A_BLOCK, ensureSourceBlockId, idLineOf } from './blocks';
 import type { FindAnswer } from './blocks';
 import { answeredKeys, withAnswer } from './links';
 import { markdownLines } from './markdown-lines';
-import { writeNote } from './note-write';
+import { openView, writeNote } from './note-write';
 import { refusalLine } from './refusal';
 import { propertyLines } from './properties';
 import { formatRef, keyOfRef, parseRef, refOf, stripBlockDecoration } from './refs';
@@ -216,21 +216,33 @@ export const sameAsks = <T extends Pick<Ask, 'question' | 'sourceRef'>>(asks: T[
   asks.filter((b) => b.question === a.question && b.sourceRef === a.sourceRef);
 
 /** Pure: the note with an Ask let go: one line in its callout, under the source. Under pasted words it would run on in them. */
-export function withLetGo(markdown: string, ask: Ask, day: string): string {
+export const withLetGo = (markdown: string, ask: Ask, day: string): string => underSource(markdown, ask, `> let go: ${day}`);
+
+function underSource(markdown: string, ask: Ask, written: string): string {
   const lines = markdown.split('\n');
   const from = lines.findIndex((l, i) => i > ask.callout.start && i <= ask.callout.end && FROM_LINE.test(l));
   if (from < 0) return markdown;
   const line = lines[from] ?? '';
   // The last line of a note has no line ending: the one it gets is that of the line above.
   const eol = line.endsWith('\r') || (from === lines.length - 1 && lines[from - 1]?.endsWith('\r')) ? '\r' : '';
-  lines.splice(from, 1, line.replace(/\r?$/, eol), `> let go: ${day}${line.endsWith('\r') ? '\r' : ''}`);
+  lines.splice(from, 1, line.replace(/\r?$/, eol), `${written}${line.endsWith('\r') ? '\r' : ''}`);
   return lines.join('\n');
 }
 
+/** Pure: the note with an Ask to be asked again on a day: `> due: 2027-03-12` under its source. Null takes the day away. */
+export function withDue(markdown: string, ask: Ask, day: string | null): string {
+  let text = markdown;
+  for (let next = without(text, ask, DUE_LINE); next !== text; next = without(text, ask, DUE_LINE)) text = next;
+  return day === null ? text : underSource(text, ask, `> due: ${day}`);
+}
+
 /** Pure: that line taken out again. */
-export function withoutLetGo(markdown: string, ask: Ask): string {
+export const withoutLetGo = (markdown: string, ask: Ask): string => without(markdown, ask, LET_GO_LINE);
+
+/** Pure: the first line of this kind in the callout taken out. The callout can have become shorter by a line that is out already. */
+function without(markdown: string, ask: Ask, kind: RegExp): string {
   const lines = markdown.split('\n');
-  const at = lines.findIndex((l, i) => i > ask.callout.start && i <= ask.callout.end && LET_GO_LINE.test(l));
+  const at = lines.findIndex((l, i) => i > ask.callout.start && i <= ask.callout.end && kind.test(l));
   if (at < 0) return markdown;
   const [gone = ''] = lines.splice(at, 1);
   if (at === lines.length && !gone.endsWith('\r')) lines[at - 1] = (lines[at - 1] ?? '').replace(/\r$/, '');
@@ -495,6 +507,8 @@ export interface AskOptions {
   paste?: string;
   /** Lines of the callout with the answers from before (answers-before.ts#foldsOf). */
   folds?: string[];
+  /** The line that somebody's cursor is on. When it is an empty one at the end, it stays an empty one of theirs, above the Ask. */
+  cursor?: number;
 }
 
 /**
@@ -536,22 +550,24 @@ export function appendAsk(
   sourceRef: string,
   opts: AskOptions = {},
 ): { text: string; cursorLine: number } {
-  const { due, paste, folds = [] } = opts;
+  const { due, paste, folds = [], cursor = -1 } = opts;
   const lines = markdown.split('\n');
   let { heading, end: sectionEnd } = askedSection(lines);
   if (heading < 0) {
-    while (lines.length && (lines[lines.length - 1] ?? '').trim() === '') lines.pop();
+    while (lines.length > cursor + 1 && (lines[lines.length - 1] ?? '').trim() === '') lines.pop();
     if (lines.length) lines.push('');
     lines.push('## Asked');
     heading = lines.length - 1;
     sectionEnd = lines.length;
   }
   let insertAt = sectionEnd;
-  while (insertAt > heading + 1 && (lines[insertAt - 1] ?? '').trim() === '') insertAt--;
+  const last = Math.max(heading, cursor < sectionEnd ? cursor : -1);
+  while (insertAt > last + 1 && (lines[insertAt - 1] ?? '').trim() === '') insertAt--;
 
   const block = ['', `> [!ask] ${question.trim()}`, `> from [[${sourceRef}]]`];
-  if (paste !== undefined) block.push(...paste.split('\n').map((l) => `> > ${l}`.trimEnd()));
+  // Under pasted words it would run on in them.
   if (due) block.push(`> due: ${due}`);
+  if (paste !== undefined) block.push(...paste.split('\n').map((l) => `> > ${l}`.trimEnd()));
   if (folds.length) block.push('>', ...folds);
   block.push('', '');
   lines.splice(insertAt, sectionEnd - insertAt, ...block);
@@ -595,15 +611,23 @@ export async function insertAsk(
   return answerLine(question.trim(), ref, count);
 }
 
+const FIRST_TRIES = 4;
+const FIRST_PAUSE_MS = 150;
+
 /**
  * Write an Ask into a Sitting whose `## Asked` section is still empty. True
  * when it wrote.
  *
- * The check and the write are ONE `vault.process` call, which is Obsidian's
- * atomic read-modify-write, because two things can try to fill a brand-new
- * Sitting at the same moment: the Seed, on the `create` event, and the Draw,
- * when the owner's first move of the day made the note. Read-then-write would
- * let both see an empty note and both place a question.
+ * The check and the write are ONE step, in the editor when the note is in one
+ * and else in one `vault.process` call, because two things can try to fill a
+ * brand-new Sitting at the same moment: the Seed, on the `create` event, and
+ * the Draw, when the owner's first move of the day made the note.
+ * Read-then-write would let both see an empty note and both place a question.
+ *
+ * Until 0.16.0 it went through the file, and Obsidian merged it into an editor
+ * with unsaved letters: it stood in the middle of a word (5 of 6, 2026-12-25).
+ * `isWrittenIn` is asked in that same step: whoever has begun to write has no
+ * blank page any more, and nothing is put in.
  *
  * It asks `asksInSection`, not `parseAsks`: `Templates/Sitting.md` carries
  * the Closing move in as a written Ask under `## Closing`, so a Sitting is
@@ -615,14 +639,22 @@ export async function insertFirstAsk(
   question: string,
   sourceRef: Ref,
   opts: AskOptions = {},
+  isWrittenIn: () => boolean = () => false,
 ): Promise<boolean> {
-  let wrote = false;
-  await app.vault.process(file, (data) => {
-    if (asksInSection(data).length > 0) return data;
-    wrote = true;
-    return appendAsk(data, question, formatRef(sourceRef), opts).text;
-  });
-  return wrote;
+  for (let i = 1; i <= FIRST_TRIES; i++) {
+    let wrote = false;
+    const done = await writeNote(app, file, (data) => {
+      wrote = asksInSection(data).length === 0 && !isWrittenIn();
+      if (!wrote) return data;
+      const view = openView(app, file);
+      const cursor = view?.getMode() === 'source' ? view.editor.getCursor().line : undefined;
+      return appendAsk(data, question, formatRef(sourceRef), { ...opts, ...(cursor === undefined ? {} : { cursor }) }).text;
+    });
+    if (done) return wrote;
+    // Another program wrote the note in the same moment.
+    await new Promise((resolve) => { window.setTimeout(resolve, FIRST_PAUSE_MS); });
+  }
+  return false;
 }
 
 /**

@@ -6,6 +6,8 @@
 
 import { Modal, Platform, TFile, debounce } from 'obsidian';
 import type { App, EventRef } from 'obsidian';
+import { sayDay } from './day-words';
+import { dayStamp } from './interview';
 import { LeftOpen } from './left-open';
 import type { Became, Folders, LeftAsk } from './left-open';
 import { nameDialog } from './modals';
@@ -251,7 +253,7 @@ export class LeftOpenModal extends Modal {
     const { ask, is, question, note, act } = row;
     const isOpen = is === 'open';
     if (!isOpen) question.style.minHeight = `${question.offsetHeight}px`;
-    note.setText(isOpen ? [this.nameOf(ask.file), ask.about && `on “${ask.about}”`, ask.again && 'you answered it before'].filter(Boolean).join(' · ') : `${BECAME[is]} · ${this.nameOf(ask.file)}`);
+    note.setText(isOpen ? [this.nameOf(ask.file), ask.about && `on “${ask.about}”`, ask.again && 'you answered it before', ask.due && ask.due > dayStamp(new Date()) && `comes back on ${sayDay(ask.due)}`].filter(Boolean).join(' · ') : `${BECAME[is]} · ${this.nameOf(ask.file)}`);
     question.toggleClass('kw-left-over', !isOpen);
     question.setAttr('aria-disabled', String(!isOpen));
     const canAct = isOpen || is === 'let go';
@@ -271,7 +273,7 @@ export class LeftOpenModal extends Modal {
     if (row.isBusy) return;
     const is = this.open_.became(row.ask);
     const ask = this.open_.rows.find((a) => a.key === row.ask.key) ?? row.ask;
-    if (is === row.is && ask.file === row.ask.file && ask.about === row.ask.about && ask.sourceRef === row.ask.sourceRef) {
+    if (is === row.is && ask.file === row.ask.file && ask.about === row.ask.about && ask.sourceRef === row.ask.sourceRef && ask.due === row.ask.due) {
       // The name of a note is read off the note, and can have changed under it.
       if (is !== 'open' || row.note.getText().startsWith(this.nameOf(ask.file))) return;
     }
