@@ -13,9 +13,13 @@ const PANE_MS = 300;
 /** A note on a slow disk is in its pane long after its name is. */
 const LOADED_MS = 25_000;
 const LOOK_MS = 15;
+/** For so long another program can still be filling the note, and how often that is looked at. */
+const FILLED_MS = 3000;
+const PASS_MS = 250;
 
 export class WrittenIn {
   is = false;
+  private until = 0;
   private readonly windows: Set<Window>;
 
   constructor(private readonly app: App, private readonly file: TFile) {
@@ -45,6 +49,13 @@ export class WrittenIn {
       if (await hasLoaded(this.app, view)) return;
       await rest();
     }
+  }
+
+  /** Wait a moment. False when the making of the note is over. */
+  async passes(): Promise<boolean> {
+    this.until ||= Date.now() + FILLED_MS;
+    await new Promise((resolve) => { window.setTimeout(resolve, PASS_MS); });
+    return Date.now() < this.until;
   }
 
   private readonly onKey = (e: KeyboardEvent): void => {

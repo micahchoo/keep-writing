@@ -36,7 +36,7 @@ const named = (names: string[], word: string): number => (word.length < 3 ? -1 :
 
 /** Pure: the day these words say, or null when they say none, or none that is still to come. */
 export function dayFrom(words: string, today: string): string | null {
-  const said = words.toLowerCase().replace(/[,.]/g, ' ').replace(/\s+/g, ' ').trim().replace(/^(?:on|in) /, '').replace(/^the /, '');
+  const said = words.toLowerCase().replace(/[,.!]/g, ' ').replace(/\s+/g, ' ').trim().replace(/^(?:on|in) /, '').replace(/^the /, '').replace(/ from (?:now|today)$/, '');
   // "Friday, 1 January 2027", as `sayDay` has it: the date says which day it is.
   const [, weekday = '', date = ''] = /^([a-z]+) (.*\d.*)$/.exec(said) ?? [];
   const day = read(named(DAYS, weekday) >= 0 ? date.replace(/^the /, '') : said, today);
@@ -47,13 +47,14 @@ function read(said: string, today: string): string | null {
   const iso = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(said);
   if (iso) return stamp(Number(iso[1]), Number(iso[2]) - 1, Number(iso[3]));
   if (said === 'tomorrow') return daysOn(today, 1);
-  const weekday = named(DAYS, said.replace(/^next /, ''));
+  const weekday = named(DAYS, said.replace(/^(?:next|this) /, ''));
   if (weekday >= 0) return daysOn(today, ((weekday - new Date(`${today}T00:00:00Z`).getUTCDay() + 6) % 7) + 1);
-  const [, count = '', unit = ''] = /^(\w+) (day|week|month|year)s?$/.exec(said) ?? [];
+  const [, count = '', unit = ''] = /^(\w+) (day|week|fortnight|month|year)s?$/.exec(said) ?? [];
   if (unit) {
     const n = /^\d{1,5}$/.test(count) ? Number(count) : count === 'next' || count === 'an' ? 1 : Math.max(COUNTS.indexOf(count), count === 'a' ? 1 : -1);
     if (n < 0) return null;
-    return unit === 'day' || unit === 'week' ? daysOn(today, n * (unit === 'week' ? 7 : 1)) : monthsOn(today, n * (unit === 'year' ? 12 : 1));
+    const days = { day: 1, week: 7, fortnight: 14 }[unit];
+    return days ? daysOn(today, n * days) : monthsOn(today, n * (unit === 'year' ? 12 : 1));
   }
   const [year, month] = partsOf(today);
   const [, before = '', name = '', after = '', inYear = ''] = /^(?:(\d{1,2})(?:st|nd|rd|th)? (?:of )?)?([a-z]+)(?: (\d{1,2})(?:st|nd|rd|th)?)?(?: (\d{4}))?$/.exec(said) ?? [];

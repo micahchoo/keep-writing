@@ -223,6 +223,8 @@ export function fakeVault(notes: Record<string, string>, hooks: VaultHooks = {})
         stat: async () => ({ type: 'file', ctime: 0, mtime: 0, size: 0 }),
         exists: async (path: string) => bodies.has(path),
         read: async (path: string) => bodies.get(path) ?? '',
+        write: async (path: string, text: string) => { bodies.set(path, text); },
+        remove: async (path: string) => { bodies.delete(path); },
       },
       // Obsidian's own trash or the system's: a deleted note can be put back.
       getConfig: () => undefined,

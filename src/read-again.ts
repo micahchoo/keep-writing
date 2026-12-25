@@ -129,7 +129,7 @@ function textsIn(app: App, file: TFile, text: string, { sittingsFolder }: Shelve
  * Whether the note says that somebody else wrote it, or its owner wants it out of the way: a web clipper writes the address
  * of the page in `source`, and gives the tag `clippings`; Obsidian has a list of files that are left out of its search.
  */
-function isNotOwn(app: App, file: TFile): boolean {
+export function isNotOwn(app: App, file: TFile): boolean {
   // Not in the published typings; asked for in case it goes.
   const { isUserIgnored } = app.metadataCache as { isUserIgnored?: (path: string) => boolean };
   if (isUserIgnored?.call(app.metadataCache, file.path)) return true;

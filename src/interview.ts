@@ -23,9 +23,13 @@ import type { App, TFile } from 'obsidian';
 import { normalizePath } from 'obsidian';
 import { answerText, askAt, askWithId, idStands, asksIn, asksOf, findAnswer, insertAsk, headingReason, insertFirstAsk, keptId, markAnswered, parseAsks, pickAnswer, questionsAbout, sameAsks, standingAsks } from './asks';
 import type { Ask, AskOptions, FindLine, Marked, PickedAnswer, StandingAsk } from './asks';
-import { CUSTOM_BANK, bankJar, bankNotes, drawMany, isBankNote, loadBank, parseBankLine, parseDue, pickBankQuestion, questionAt } from './bank';
+import { CUSTOM_BANK, NO_REGISTER, originLine, bankJar, bankNotes, drawMany, isCustomBank, isLinkable, loadBank, parseBankLine, parseDue, pickBankQuestion, questionAt, questionsInText, saysBank, withLine } from './bank';
 import type { BankQuestion, Drawn, JarCounts } from './bank';
 import { ensureCustomBank } from './bank-authoring';
+import { bankKey, bankWeight } from './bank-mix';
+import { wordsOfQuestion } from './own-question';
+import { placeOfQuestion } from './own-questions';
+import type { FoundQuestion, OwnRules } from './own-questions';
 import { answersBefore, foldsOf, isQuestion } from './answers-before';
 import type { Pointed, Question } from './answers-before';
 import { answeredBy, saysItAnswers } from './links';
@@ -41,6 +45,7 @@ import { staysWritten, textNow } from './note-write';
 import { quotedIn } from './quoted-links';
 import { CRAFT_LENS, FOLLOW_UP_LENS, INVITATION_LENS, STANCE, lensText } from './lens';
 import { graduate } from './graduation';
+import type { StoppedGraduation } from './stopped-graduation';
 import type { Graduated, PieceChoice } from './graduation';
 import type { Composed, Model, RevisitCandidate, SectionText } from './model';
 import { paragraphAt } from './paragraphs';
@@ -66,6 +71,8 @@ export interface InterviewHost {
   app: App;
   settings: KeepWritingSettings;
   model: Model;
+  /** Keeps note of a graduation that is under way, for a start after a crash. */
+  stopped?: StoppedGraduation;
 }
 
 /**
@@ -255,8 +262,10 @@ export interface Writing {
   readonly is: boolean;
   /** Until the note is in its pane. */
   opened: () => Promise<void>;
+  /** A moment later: whether another program can still be filling it. */
+  passes: () => Promise<boolean>;
 }
-const NOBODY: Writing = { is: false, opened: () => Promise.resolve() };
+const NOBODY: Writing = { is: false, opened: () => Promise.resolve(), passes: () => Promise.resolve(false) };
 
 export const REVISIT_FALLBACK = 'what would you write under this now?';
 
@@ -464,23 +473,41 @@ export class Interview {
    * is a row of the draw, and comes with the next note.
    */
   async seed(sitting: TFile, written: Writing = NOBODY): Promise<boolean> {
+    // Obsidian is still filling the pane, and drops what is typed until it is done: each step here made that longer.
+    await written.opened();
     const target = readTarget(this.app, sitting);
     // One that waited for this day comes first: one a day, so that nothing piles up while nobody was here.
     const due = await Promise.race([this.due(sitting).catch(() => null), new Promise<null>((resolve) => { window.setTimeout(() => { resolve(null); }, SEED_WAIT_MS); })]);
     const [back] = target ? [] : due?.back ?? [];
     if (back) {
       const { question, source, opts } = await this.asked(back, sitting);
-      await written.opened();
-      const wrote = await insertFirstAsk(this.app, sitting, question, source, opts, () => written.is);
-      if (wrote) this.surface.notice(`The question in ${sitting.basename} is one you wanted back.`);
-      return wrote;
+      return this.askFirst(sitting, written, [question, source, opts], `The question in ${sitting.basename} is one you wanted back.`);
     }
     const ctx = await this.context(sitting, due?.keys);
     const question = pickBankQuestion(await bankJar(ctx, target), ctx.bankFolder, ctx.bankWeights);
     if (!question) return false;
     const day = question.due ? parseDue(question.due, new Date()) : null;
-    await written.opened();
-    return insertFirstAsk(this.app, sitting, question.text, question.ref, day ? { due: day } : {}, () => written.is);
+    return this.askFirst(sitting, written, [question.text, question.ref, { ...(await this.fromOldNote(question, sitting)), ...(day ? { due: day } : {}) }]);
+  }
+
+  /**
+   * Put the first question in. A program that fills a new note a moment after it was made (Templater waits 300 ms) writes
+   * the whole note, and the question was gone: then it is put in once more. A note that reads as it did before the question
+   * was undone by a hand, and is left.
+   */
+  private async askFirst(sitting: TFile, written: Writing, [question, source, opts]: [string, Ref, AskOptions], said?: string): Promise<boolean> {
+    const before = await textNow(this.app, sitting);
+    const put = (): Promise<boolean> => insertFirstAsk(this.app, sitting, question, source, opts, () => written.is);
+    if (!(await put())) return false;
+    if (said) this.surface.notice(said);
+    while (await written.passes()) {
+      const now = await textNow(this.app, sitting);
+      if (written.is || now === before) break;
+      if (parseAsks(now).some((a) => a.question === question)) continue;
+      await put();
+      break;
+    }
+    return true;
   }
 
   /** What the Draw reads the vault through, with this Sitting's Asks already placed. */
@@ -524,8 +551,9 @@ export class Interview {
 
   /** Place a question picked off the shelf, with its due when it carries one. */
   async askShelved(sitting: TFile, question: BankQuestion): Promise<void> {
+    const from = await this.fromOldNote(question, sitting);
     const due = question.due ? parseDue(question.due, new Date()) : null;
-    await this.ask(sitting, question.text, question.ref, { ...(due ? { due } : {}), folds: await this.foldsFor(sitting, question) });
+    await this.ask(sitting, question.text, question.ref, { ...from, ...(due ? { due } : {}), folds: await this.foldsFor(sitting, question) });
   }
 
   /** The answers from before to a question of a bank, as its callout carries them. */
@@ -550,34 +578,138 @@ export class Interview {
       this.surface.notice('Type a question first.');
       return;
     }
-    const { bankFolder } = this.host.settings;
-    const { file, made } = await ensureCustomBank(this.app, bankFolder, CUSTOM_BANK);
-    // A note made a moment ago is a bank whatever the cache has caught up with.
-    if (!made && !isBankNote(this.app, file)) {
-      this.surface.notice(`${file.path} is not a question bank. Give it the property kind: bank, or rename it.`);
-      return;
-    }
+    const file = await this.customBank().catch((e: unknown) => {
+      if (!(e instanceof Refused)) throw e;
+      this.surface.notice(e.message);
+    });
+    if (!file) return;
     // loadBank's address for this line: the id typed at its end, or else the
     // Virtual id of its words.
     const ref = refOf(file, /\s\^([A-Za-z0-9-]+)\s*$/.exec(line)?.[1] ?? virtualId(parts.text));
-    const held = (await loadBank(this.app, file, bankFolder)).some((q) => q.ref.blockId === ref.blockId);
+    const held = await this.heldIn(file, ref.blockId);
+    const from = held ? await this.fromOldNote(held, sitting) : {};
     if (!held) await this.app.vault.process(file, (data) => `${data}${data === '' || data.endsWith('\n') ? '' : '\n'}- ${line}\n`);
     const due = parts.due ? parseDue(parts.due, new Date()) : null;
     const folds = held ? await this.foldsFor(sitting, { text: parts.text, ref, key: `${file.path}#^${ref.blockId ?? ''}` }) : [];
     if (day !== null) {
       // For another day: the cursor stays where the owner writes.
       await this.surface.settle(sitting);
-      await insertAsk(this.app, sitting, parts.text, ref, { due: day, folds });
+      await insertAsk(this.app, sitting, parts.text, ref, { ...from, due: day, folds });
       this.surface.notice(`Your question is in ${sitting.basename}. ${comesBack(day)}`);
       return;
     }
-    await this.ask(sitting, parts.text, ref, { ...(due ? { due } : {}), folds });
+    await this.ask(sitting, parts.text, ref, { ...from, ...(due ? { due } : {}), folds });
   }
 
   /** Write a drawn Bank question as an Ask, and put the cursor under it. */
   async accept(sitting: TFile, drawn: Drawn): Promise<void> {
     if (drawn.source.kind !== 'question') return;
-    await this.ask(sitting, drawn.source.text, drawn.source.ref, drawn.due ? { due: drawn.due } : {});
+    const from = await this.fromOldNote(drawn.source, sitting);
+    await this.ask(sitting, drawn.source.text, drawn.source.ref, { ...from, ...(drawn.due ? { due: drawn.due } : {}) });
+  }
+
+  // -------------------------------------------------------------------------
+  // Questions from old daily notes (own-questions.ts)
+
+  /** What says which questions of the old notes are offered, read anew for each list. */
+  async ownQuestionRules(): Promise<OwnRules> {
+    const { bankFolder, sittingsFolder, refusedQuestions } = this.host.settings;
+    const held = new Set<string>();
+    for (const file of bankNotes(this.app, bankFolder)) for (const q of await loadBank(this.app, file, bankFolder)) held.add(wordsOfQuestion(q.text));
+    // Those that Obsidian has not read yet, and the one that was perhaps written in a moment ago.
+    for (const file of this.app.vault.getMarkdownFiles()) {
+      if (!file.path.startsWith(`${bankFolder}/`) || (this.app.metadataCache.getFileCache(file) && !isCustomBank(file.path, bankFolder))) continue;
+      const text = await this.app.vault.cachedRead(file);
+      if (saysBank(text)) for (const q of questionsInText(text, file)) held.add(wordsOfQuestion(q.text));
+    }
+    return { sittingsFolder, today: dayStamp(new Date()), held, refused: new Set(refusedQuestions) };
+  }
+
+  /** Why this question cannot be taken, or null. The note can have changed since the list was read. */
+  async refusesQuestion({ file, question }: FoundQuestion): Promise<string | null> {
+    const now = this.now(file);
+    return now && (await placeOfQuestion(this.app, now, question)) !== null ? null : `This question is not in ${file.basename} any more. Nothing was changed.`;
+  }
+
+  /** Put a question from an old note into the bank of own questions, where a draw finds it. The old note is not changed. */
+  async keepQuestion(found: FoundQuestion): Promise<{ paused: boolean }> {
+    await this.holdQuestion(found);
+    const { bankFolder, bankWeights } = this.host.settings;
+    return { paused: bankWeight(bankKey(`${bankFolder}/${CUSTOM_BANK}.md`, bankFolder), bankWeights) <= 0 };
+  }
+
+  /** Take that line out again. One that somebody changed since is theirs. */
+  async unkeepQuestion({ question }: FoundQuestion): Promise<void> {
+    const bank = this.app.vault.getFileByPath(normalizePath(`${this.host.settings.bankFolder}/${CUSTOM_BANK}.md`));
+    // The link in it is Obsidian's to change: the old note can have another name by now.
+    const isLine = (line: string): boolean => line.trimEnd() === originLine(question, parseBankLine(line).origin ?? '');
+    let gone = false;
+    if (bank) {
+      await this.app.vault.process(bank, (text) => {
+        const lines = text.split('\n');
+        const at = lines.findLastIndex(isLine);
+        gone = at >= 0;
+        return gone ? lines.filter((_, i) => i !== at).join('\n') : text;
+      });
+    }
+    if (!gone) throw new Refused(`The line in ${this.host.settings.bankFolder}/${CUSTOM_BANK} was changed, so it stays. Delete it there if you do not want it.`);
+  }
+
+  /** Keep it, and ask it now. */
+  async askQuestion(sitting: TFile, found: FoundQuestion): Promise<void> {
+    await this.askShelved(sitting, await this.holdQuestion(found));
+  }
+
+  /** One after the other: two at once would each make the bank. */
+  private holding: Promise<unknown> = Promise.resolve();
+
+  /** The question as the bank has it, once it is there. */
+  private async holdQuestion(found: FoundQuestion): Promise<BankQuestion> {
+    const refused = await this.refusesQuestion(found);
+    if (refused) throw new Refused(refused);
+    const before = this.holding;
+    const held = (async (): Promise<BankQuestion> => {
+      await before;
+      const file = await this.customBank();
+      const path = refOf(this.now(found.file) ?? found.file).path;
+      const ref = refOf(file, virtualId(found.question));
+      const same = await this.heldIn(file, ref.blockId);
+      if (same) return same;
+      const line = originLine(found.question, path);
+      let isFound = true;
+      await this.app.vault.process(file, (data) => {
+        const more = data.split('\n').includes(line) ? data : withLine(data, line);
+        isFound = more !== null;
+        return more ?? data;
+      });
+      if (!isFound) throw new Refused(`${file.path} ends in code, a formula or a comment that is not ended, so no draw would find the question there. End it, then try again.`);
+      return { kind: 'question', ref, key: `${file.path}#^${ref.blockId ?? ''}`, text: found.question, register: NO_REGISTER, role: null, bankPath: file.path, origin: path };
+    })();
+    this.holding = held.catch(() => {});
+    return held;
+  }
+
+  /** The question of the Custom bank at this address, by its text first: the index has old places for a moment after each change. */
+  private async heldIn(file: TFile, blockId: string | undefined): Promise<BankQuestion | undefined> {
+    const is = (q: BankQuestion): boolean => q.ref.blockId === blockId;
+    return questionsInText(await this.app.vault.read(file), file).find(is) ?? (await loadBank(this.app, file, this.host.settings.bankFolder)).find(is);
+  }
+
+  /** The bank of own questions, made when there is none. A note at its path that is no bank is the owner's. */
+  private async customBank(): Promise<TFile> {
+    const { file, made } = await ensureCustomBank(this.app, this.host.settings.bankFolder, CUSTOM_BANK);
+    // Its text says so. Obsidian’s index can be behind a note that was made a moment ago.
+    if (!made && !saysBank(await this.app.vault.read(file))) throw new Refused(`${file.path} is not a question bank. Give it the property kind: bank, or rename it.`);
+    return file;
+  }
+
+  /** What a question that came from an old note brings along: the words that stood around it, when they are there still, and a link to the note. */
+  private async fromOldNote({ text, origin, bankPath }: Pick<BankQuestion, 'text' | 'origin' | 'bankPath'>, into: TFile): Promise<{ paste?: string }> {
+    const from = origin === undefined ? null : this.app.metadataCache.getFirstLinkpathDest(origin, bankPath);
+    if (!from) return {};
+    const around = await placeOfQuestion(this.app, from, text).catch(() => null);
+    const words = around === null || wordsOfQuestion(around) === wordsOfQuestion(text) ? [] : [quotedIn(this.app, around, from, into)];
+    return { paste: [...words, isLinkable(refOf(from).path) ? `— [[${refOf(from).path}|${from.basename}]]` : `— ${from.basename}`].join('\n') };
   }
 
   // -------------------------------------------------------------------------
@@ -1045,7 +1177,8 @@ export class Interview {
 
   /** Make the Pieces. See graduation.ts for the order of writes and what refuses. */
   graduate(sitting: TFile, snapshot: string, choices: PieceChoice[]): Promise<Graduated> {
-    return oneByOne.run(sitting, () => graduate(this.app, sitting, snapshot, choices));
+    const job = (): Promise<Graduated> => graduate(this.app, sitting, snapshot, choices);
+    return oneByOne.run(sitting, () => this.host.stopped?.during(sitting, snapshot, choices, job) ?? job());
   }
 
   /** What can be taken back from the note the owner is in. */

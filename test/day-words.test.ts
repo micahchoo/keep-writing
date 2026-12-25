@@ -29,9 +29,15 @@ test.each([
   ['29 feb', '2028-02-29'],
   ['the 1st', '2027-01-01'],
   ['the 31st', '2026-12-31'],
+  ['Tomorrow!', '2026-12-25'],
+  ['this monday', '2026-12-28'],
+  ['2 weeks from now', '2027-01-07'],
+  ['a month from today', '2027-01-24'],
+  ['in a fortnight', '2027-01-07'],
+  ['two fortnights', '2027-01-21'],
 ])('%s', (words, day) => { expect(dayFrom(words, TODAY)).toBe(day); });
 
-test.each(['', 'today', 'yesterday', 'soon', 'm', 'ma', '12', '0 days', 'in 0 weeks', '2026-12-24', '2020-01-01', '31 april', '2027-02-30', '12 march 2020', '12 march 5', 'march', '40th', 'in 99999 years', '2027'])('no day: %j', (words) => {
+test.each(['', 'today', 'yesterday', 'soon', 'm', 'ma', '12', '0 days', 'in 0 weeks', '2026-12-24', '2020-01-01', '31 april', '2027-02-30', '12 march 2020', '12 march 5', 'march', '40th', 'in 99999 years', '2027', 'this', 'this week', 'from now', 'tomorrow!?x'])('no day: %j', (words) => {
   expect(dayFrom(words, TODAY)).toBeNull();
 });
 

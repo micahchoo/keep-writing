@@ -89,6 +89,38 @@ When nothing fits, **New question** is below the rows that were found. Your word
 
 Type a line there from anywhere, on your phone or in the middle of an answer, and it is a question: searchable now, and drawn like any other. Its address is its words. A tag added later keeps it; a changed word makes it a new question. Keep the name and the place: renamed or moved, its lines stop counting.
 
+## Collect questions from your old notes
+
+"Why did I stop drawing?" You wrote that in a daily note two years ago, between the rain and the shopping. It is a better question than most in a bank, because it is yours, and nobody asked it again. **Collect questions from your old notes** finds such questions. It is in the command palette, and **Questions you asked yourself…** is the first line of **Ask my own…**.
+
+The list shows three questions, each with its note and the words around it. They come in no order, one from each note first. **Show three more** goes on, and the search looks through all of them. After a first start Obsidian needs some time to read a large vault. Until it has, the list says that your notes are being read, and more questions can come.
+
+- **Press a question** to answer it today. It goes into today's note like a drawn question. The paragraph that it stood in is quoted under it, with a link to the old note.
+- **Keep for later** puts it at the end of `Bank/Custom.md`. A draw can ask it then, and so can a new daily note. **Take it back** removes that line again. When that note ends in code or a comment that is not ended, no draw would find the line. The plugin then says so and writes nothing.
+- **Not this one** when it is no question for you. It is not offered again, also when it stands in another note. **Put it back** is in the same row until you close the list. Later, type the question in **Ask my own…** when you want it after all.
+
+The old note is never changed. A kept question is one line, with the place it came from:
+
+```markdown
+- Why did I stop drawing? (from [[Sittings/2024-03-01]]) ^kw-1w6m23c
+```
+
+When you rename the old note in Obsidian, the link follows. When you delete the old note, the question stays, and comes without the old words. When you change the question in the old note, the kept one stays as it was.
+
+These are the rules:
+
+- Only daily notes from before today are read. Folders that you excluded in Obsidian, notes with `status: page`, clippings, templates and the copies of a sync are not.
+- A question ends with a question mark, in any script: `?`, `？`, `؟`, and `;` after a Greek word.
+- It must have three words or more. Longer than 240 characters is left out.
+- Headings, tasks, quotations, callouts, tables, code, comments, links and words in brackets are left out. So is a question that your daily note template asks each day.
+- A question that you answered in the next words ("Why? Because…", "Did it help? Yes.") is left out. So is one that was said to or by another person, as far as the words show it: "Tom asked me why", "Can you call me?", "Anna: where were you?"
+- A question that a bank has already is not offered.
+- Questions without "I", "me" or "my" come last, because many of them are errands.
+
+**It is not always right.** It looks at signs, and it does not understand the text. On test notes with 51 sentences, written after the rules were made, it found all 23 questions that somebody asked themselves. It also took 12 of the 28 others, and put 4 of these before the last group. Press **Not this one** for those. It knows the signs of English best. A question without a question mark is not found.
+
+Refused questions are kept in the plugin's settings as short codes made from their words, and not as words. The list is made when you open it. Nothing is sent. When you ask the model for a follow-up to your new answer, the quoted old paragraph does not go with it.
+
 ## Check and repair the banks
 
 A line with no id in any other bank is not a question, and nothing says so. Ask my own tells you how many there are. **Check and repair the question banks** fixes what has one right answer:
@@ -199,7 +231,7 @@ The list is made when you open it, from the notes as they are then, with what yo
 
 "Is the new job good?" has no answer in the first week. **Ask me this on another day** lets you leave such a question until you can say something.
 
-Put the cursor on a question that has nothing under it and run the command, from the palette or from the right-click menu. Pick **Tomorrow**, **In a week** or **In a month**, or type a day: `in 3 weeks`, `monday`, `12 march`, `the 1st`, `2027-03-12`. The list says which day that is before you choose it. The question stays in its note, with one more line:
+Put the cursor on a question that has nothing under it and run the command, from the palette or from the right-click menu. Pick **Tomorrow**, **In a week** or **In a month**, or type a day: `in 3 weeks`, `monday`, `12 march`, `the 1st`, `in a fortnight`, `2027-03-12`. The list says which day that is before you choose it. The question stays in its note, with one more line:
 
 ```markdown
 > [!ask] is the new job good?
@@ -363,7 +395,9 @@ There is no time limit. What is needed to go back is one line in the properties 
 
 **It refuses, and changes nothing**, when the piece is not in the vault, when the same block id stands in both notes, when the properties of the daily note cannot be read, or when it is not certain which words answer a question. The message says which question. That is so, for example, when a code block above a question was not ended, because Obsidian then reads the question as code. It also refuses when the note has none of the block ids that left with the piece. A new note with the name of an old piece is such a note, and so is a copy without the ids. To take that piece back all the same, move the words by hand: their questions are in the property `graduated-asks` of the daily note. It also refuses when you merged the piece into its own daily note, because the words stand there already. It also refuses when two daily notes name the piece, because a sync tool made a copy. Delete the property `graduated-asks` in the copy, then try again. If you deleted the piece, put it back from the trash first. If you renamed or moved it outside Obsidian, undo that first.
 
-**When a graduation was stopped halfway**, by a full disk or a phone that ended the app, a piece can be left while the daily note still has all its words. Graduate again with the same title to go on. Or look whether all the words stand in the daily note, and delete the piece yourself. The command does not do that for you: no note says that this is the piece, and a note that only has the same words can be yours.
+**When Obsidian was closed in the middle of a graduation**, by a crash or a phone that ended the app, the plugin finishes it at the next start, and a message says so. That is so for the words, and for links in other notes that still lead to the daily note. A link that you changed since stays as you wrote it. When the answer, its question or the piece was changed since and the words stand in both notes, the plugin changes nothing. The message then names the daily note and the pieces to compare. When a note with such a link cannot be saved, the message names it, and the plugin tries again at the next start.
+
+**When a graduation was stopped by an error**, such as a full disk, a piece can be left while the daily note still has all its words. Graduate again with the same title to go on. Or look whether all the words stand in the daily note, and delete the piece yourself. The command does not do that for you: no note says that this is the piece, and a note that only has the same words can be yours.
 
 **When taking it back was stopped halfway**, run it again in the daily note. It goes on from there.
 
@@ -378,7 +412,7 @@ The plugin never writes a sentence into your notes that you did not type. Its en
 1. **Its own frontmatter properties**: `answers`, `return-to`, `graduated`, `graduated-asks`, and `shipped` in a bank. Every other property, comment and quote mark stays as you typed it. If the properties at the top of the note cannot be read, nothing is written and the message says so.
 2. **A block id** appended to your answer (` ^a1b2c3`), in your daily note when you finish an answer, or in the piece when you graduate. No existing character changes.
 3. **A `> [!ask]` callout**, at the end of the `## Asked` section, with the text it asks about, and what you answered before, quoted under it. What you typed as your question to an old text stands in it as you typed it.
-4. **Your own question**, as you typed it, at the end of `Bank/Custom.md` — only when you choose **New question**.
+4. **Your own question**, as you typed it, at the end of `Bank/Custom.md` — only when you choose **New question**, or when you press or keep one from an old note. That line has a link to the old note.
 5. **A block id on a bank line** — only when you run **Check and repair the question banks**, and never in `Bank/Custom.md`.
 
 The paragraph a question came from is never written, not even an id. A paragraph without one is linked by an address computed from its words (`[[note#^kw-3f9a1c]]`). The link works and shows in backlinks; it opens the note at the top rather than at the paragraph. Edit the paragraph and it counts as a new one.

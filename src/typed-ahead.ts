@@ -2,7 +2,8 @@
 //
 // The note opens first, with its cursor at the top; then the question is written, and the cursor goes under it. Letters
 // typed in that moment landed at the top of the note, in front of the properties or in them (7 of 12, 2026-12-24). They
-// are held here and typed where the cursor comes to be.
+// are held here and typed where the cursor comes to be. So is what is pasted. Signs that are composed from several keys
+// cannot be: the system puts them together in the field that has the focus.
 
 import { MarkdownView } from 'obsidian';
 import type { App, Editor, TFile } from 'obsidian';
@@ -54,9 +55,14 @@ export class TypedAhead {
     const onInput = (e: InputEvent): void => {
       if (!e.isComposing && e.inputType === 'insertText' && e.data && isFor(e)) take(e, e.data);
     };
+    const onPaste = (e: ClipboardEvent): void => {
+      const text = e.clipboardData?.getData('text/plain');
+      if (text && isFor(e)) take(e, text.replace(/\r\n?/g, '\n'));
+    };
     for (const win of windows) {
       win.addEventListener('keydown', onKey, true);
       win.addEventListener('beforeinput', onInput, true);
+      win.addEventListener('paste', onPaste, true);
     }
     const timer = window.setTimeout(() => { this.giveUp(); }, MOST_MS);
     this.stop = () => {
@@ -65,6 +71,7 @@ export class TypedAhead {
       for (const win of windows) {
         win.removeEventListener('keydown', onKey, true);
         win.removeEventListener('beforeinput', onInput, true);
+        win.removeEventListener('paste', onPaste, true);
       }
     };
   }

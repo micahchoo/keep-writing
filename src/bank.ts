@@ -8,7 +8,10 @@
 import type { App, TFile } from 'obsidian';
 import { bankKey, bankWeight } from './bank-mix';
 import type { BankWeights } from './bank-mix';
+import { partsOf } from './graduation-record';
 import { answeredInVault } from './links';
+import { markdownLines } from './markdown-lines';
+import { readProperties } from './properties';
 import { refOf, resolveRef, stripBlockDecoration, virtualId } from './refs';
 import type { BlockText, Ref } from './refs';
 import { paragraphJar, readBlock } from './paragraphs';
@@ -48,6 +51,8 @@ export interface BankQuestion {
    * anything to code (closing.ts); the rest is the owner's own taxonomy.
    */
   role: string | null;
+  /** The note that its owner asked it in first, as a link names it (own-questions.ts). */
+  origin?: string;
   bankPath: string;
 }
 
@@ -56,16 +61,29 @@ export type Source = BankQuestion | Paragraph;
 
 const TAG = /(?:^|\s)#[^\s#]+/g;
 const DUE = /(?:^|\s)due:\s*\S+/i;
+/** Written behind a question that came from an old note. Obsidian keeps the link right when that note gets another name. */
+const ORIGIN = /\s*\(from \[\[([^\n]+?)\]\]\)/;
+
+/** Pure: where a question from an old note was asked first, as a row says it; empty for any other. */
+export const askedIn = ({ origin }: Pick<BankQuestion, 'origin'>): string => (origin ? `you asked this in ${origin.replace(/^.*\//, '')}` : '');
+
+/** Pure: whether a link can name this note. Behind a bar Obsidian reads the words to show, and there is no way to write one. */
+export const isLinkable = (path: string): boolean => path !== '' && !path.includes('|');
+
+/** Pure: a question from an old note as a line of a bank. The id is that of its words, so it has one address with this line and without. */
+export const originLine = (question: string, notePath: string): string => `- ${question}${isLinkable(notePath) ? ` (from [[${notePath}]])` : ''} ^${virtualId(question)}`;
 
 /** Pure: split one bank line into its parts. */
-export function parseBankLine(line: string): { text: string; register: string; due?: string; role: string | null } {
+export function parseBankLine(written: string): { text: string; register: string; due?: string; role: string | null; origin?: string } {
+  const origin = ORIGIN.exec(written)?.[1]?.replace(/\|.*$/, '');
+  const line = written.replace(ORIGIN, '');
   const tags = (line.match(TAG) ?? []).map((t) => t.trim());
   const register = tags.find((t) => t.startsWith(REGISTER_PREFIX))?.slice(REGISTER_PREFIX.length) ?? NO_REGISTER;
   const role = tags.find((t) => t.startsWith(ROLE_PREFIX))?.slice(ROLE_PREFIX.length) ?? null;
   const dueMatch = DUE.exec(line);
   const due = dueMatch ? dueMatch[0].trim().slice('due:'.length).trim() : undefined;
   const text = stripBlockDecoration(line).replace(DUE, '').replace(TAG, '').replace(/\s+/g, ' ').trim();
-  return due ? { text, register, due, role } : { text, register, role };
+  return { text, register, role, ...(due ? { due } : {}), ...(origin ? { origin } : {}) };
 }
 
 /** The one Bank note where the owner's own questions live. See CONTEXT.md — Custom bank. */
@@ -92,22 +110,53 @@ export async function loadBank(app: App, file: TFile, bankFolder: string): Promi
   const out: BankQuestion[] = [];
   for (const item of items) {
     const raw = lines.slice(item.position.start.line, item.position.end.line + 1).join(' ');
-    const parts = parseBankLine(raw);
-    if (!parts.text) continue;
-    const id = item.id ?? virtualId(parts.text);
-    const q: BankQuestion = {
-      kind: 'question',
-      ref: refOf(file, id),
-      key: `${file.path}#^${id}`,
-      text: parts.text,
-      register: parts.register,
-      role: parts.role,
-      bankPath: file.path,
-    };
-    if (parts.due) q.due = parts.due;
-    out.push(q);
+    const q = questionFrom(raw, file, item.id);
+    if (q) out.push(q);
   }
   return out;
+}
+
+function questionFrom(raw: string, file: TFile, blockId: string | undefined): BankQuestion | null {
+  const parts = parseBankLine(raw);
+  if (!parts.text) return null;
+  const id = blockId ?? virtualId(parts.text);
+  const q: BankQuestion = {
+    kind: 'question',
+    ref: refOf(file, id),
+    key: `${file.path}#^${id}`,
+    text: parts.text,
+    register: parts.register,
+    role: parts.role,
+    bankPath: file.path,
+  };
+  if (parts.due) q.due = parts.due;
+  if (parts.origin) q.origin = parts.origin;
+  return q;
+}
+
+/**
+ * Pure: the questions of the Custom bank as its text has them, each on one line. Obsidian's index is some moments behind a
+ * line that was just written, and has nothing at all of a note that was just made.
+ */
+export function questionsInText(text: string, file: TFile): BankQuestion[] {
+  return markdownLines(partsOf(text).body).flatMap(({ line, verbatim }) =>
+    (!verbatim && /^\s*(?:[-*+]|\d+[.)])\s+\S/.test(line) ? questionFrom(line, file, /\s\^([A-Za-z0-9-]+)\s*$/.exec(line)?.[1]) ?? [] : []));
+}
+
+/** Pure: a bank with one more line at its end, where a draw finds it. Null when it ends in code or a comment that is not ended. */
+export function withLine(text: string, line: string): string | null {
+  const base = `${text}${text === '' || text.endsWith('\n') ? '' : '\n'}`;
+  // A block of HTML goes on until an empty line.
+  return [`${base}${line}\n`, `${base}\n${line}\n`].find((t) => markdownLines(partsOf(t).body).at(-2)?.verbatim === null) ?? null;
+}
+
+/** Pure: whether a note says of itself that it is a bank. */
+export function saysBank(text: string): boolean {
+  try {
+    return readProperties(text)['kind'] === 'bank';
+  } catch {
+    return false;
+  }
 }
 
 /** The bank question a ref points at, or null if it is not one. */

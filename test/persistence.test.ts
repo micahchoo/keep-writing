@@ -170,3 +170,18 @@ test('each broken settings file is kept, the second beside the first, and the sa
   delete files[`${dir}/data.json`];
   expect(files).toEqual({ [`${dir}/data-unreadable.json`]: '{first', [`${dir}/data-unreadable-2.json`]: '{second', [`${dir}/data-unreadable-3.json`]: '{third' });
 });
+
+test('a question refused on another device meanwhile stays refused when this one saves; one put back here is not', async () => {
+  let onDisk: unknown = { refusedQuestions: ['kw-a', 'kw-b'] };
+  const h = host(null);
+  Object.assign(h.plugin, { loadData: async () => onDisk, saveData: async (value: unknown) => { onDisk = value; } });
+  await h.plugin.loadSettings();
+  onDisk = { refusedQuestions: ['kw-a', 'kw-b', 'kw-other'] };
+  await h.plugin.saveSettings();
+  expect(onDisk).toMatchObject({ refusedQuestions: ['kw-a', 'kw-b', 'kw-other'] });
+  const refuse = (h.plugin as unknown as { refuseQuestion(id: string, is: boolean): Promise<void> }).refuseQuestion.bind(h.plugin);
+  onDisk = { ...(onDisk as object), refusedQuestions: ['kw-a', 'kw-b', 'kw-other', 'kw-third'] };
+  await refuse('kw-a', false);
+  await refuse('kw-new', true);
+  expect(onDisk).toMatchObject({ refusedQuestions: ['kw-b', 'kw-other', 'kw-third', 'kw-new'] });
+});

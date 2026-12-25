@@ -72,6 +72,11 @@ export interface KeepWritingSettings {
    * banks. Once per version, like `starterOffered`: the command stays.
    */
   updateOfferedFor: string;
+  /**
+   * The questions from old notes that the owner does not want offered: an id made from the words of each, and not the words
+   * (own-questions.ts). They are of private notes, and this file can go to other places than the notes.
+   */
+  refusedQuestions: string[];
 }
 
 /** A share between 0 and 1, or the default for anything that is not one. Read at load and at the slider. */
@@ -97,6 +102,7 @@ export const DEFAULT_SETTINGS: KeepWritingSettings = {
   writingFolders: ['Sittings'],
   starterOffered: false,
   updateOfferedFor: '',
+  refusedQuestions: [],
 };
 
 const isText = (v: unknown): v is string => typeof v === 'string';
@@ -124,6 +130,7 @@ const READ: { [K in Exclude<keyof KeepWritingSettings, 'apiKey'>]: (v: unknown) 
   writingFolders: (v) => (Array.isArray(v) && v.every(isText) ? readFolders(v) : null),
   starterOffered: (v) => (typeof v === 'boolean' ? v : null),
   updateOfferedFor: (v) => (isText(v) ? v : null),
+  refusedQuestions: (v) => (Array.isArray(v) && v.every(isText) ? [...new Set(v)] : null),
 };
 
 /** What a person calls the settings that they can see. The others are the plugin's own notes. */
@@ -131,6 +138,9 @@ const CALLED: Partial<Record<keyof KeepWritingSettings, string>> = {
   baseUrl: 'Server address', model: 'Model name', bankShare: 'Use saved questions', bankWeights: 'How often each bank appears', maxTokens: 'Response length limit', enableModel: 'Generate questions with AI',
   craftLens: 'When you ask about a paragraph', invitationLens: 'When a paragraph is drawn', followUpLens: 'When you mark an answer', stance: 'Who is asking', sittingsFolder: 'Daily notes folder', bankFolder: 'Question bank folder', writingFolders: 'Ask about writing in',
 };
+
+/** Pure: the refused questions in what was read from the settings file, whatever that is. */
+export const refusedIn = (data: unknown): string[] => (isPlain(data) ? READ.refusedQuestions((data as Record<string, unknown>)['refusedQuestions']) ?? [] : []);
 
 export interface ReadSettings {
   settings: KeepWritingSettings;

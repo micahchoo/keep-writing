@@ -83,6 +83,9 @@ function sameRef(a: string, b: string): boolean {
   return !!ra && !!rb && formatRef(ra) === formatRef(rb);
 }
 
+/** Pure: where a Piece with this title goes. */
+export const pathOf = (folder: string, title: string): string => normalizePath(`${folder}/${fileNameOf(title.trim())}.md`);
+
 interface Planned {
   name: string;
   folder: string;
@@ -145,7 +148,7 @@ function spelledOf(seen: Seen[], ids: string[], full: string): Record<string, Sp
   return Object.keys(out).length ? out : undefined;
 }
 
-const idsIn = (text: string): string[] => text.split('\n').flatMap((line) => ID_AT_END.exec(line)?.[1] ?? []);
+export const idsIn = (text: string): string[] => text.split('\n').flatMap((line) => ID_AT_END.exec(line)?.[1] ?? []);
 
 /** An id for these words, the same each time: a graduation that was stopped finds its own copy by its text. */
 function idFor(words: string, taken: Set<string>): string {
@@ -186,7 +189,7 @@ export function planGraduation(snapshot: string, choices: PieceChoice[], note: S
     const title = choice.title.trim();
     const name = fileNameOf(title);
     if (!name) throw new Refused(NO_TITLE);
-    const path = normalizePath(`${choice.folder}/${name}.md`);
+    const path = pathOf(choice.folder, title);
     const link = path.replace(/\.md$/, '');
     const sections = threadSections(snapshot, choice.thread);
     const asks = choice.thread.asks.map((ask, i) => {
@@ -309,9 +312,11 @@ export function backFrom(pieces: OutPiece[], link: string): (text: string, rewri
  * Graduate one or more threads of a Sitting, read as `snapshot`. Throws a
  * Refusal, having written nothing, when a title is missing or taken, or when
  * the Sitting no longer reads as `snapshot`. When a write fails after the first
- * Piece is made, the Refusal says what there is and how to go on.
+ * Piece is made, the Refusal says what there is and how to go on. `fillsEmpty`:
+ * an empty note at the path of a Piece is one that a stop left before its first
+ * word was in it.
  */
-export async function graduate(app: App, sitting: TFile, snapshot: string, choices: PieceChoice[]): Promise<Graduated> {
+export async function graduate(app: App, sitting: TFile, snapshot: string, choices: PieceChoice[], { fillsEmpty = false } = {}): Promise<Graduated> {
   const isSittingFrom = (source: string) => (path: string) => app.metadataCache.getFirstLinkpathDest(path, source)?.path === sitting.path;
   const texts = await linkingTexts(app, sitting, choices, snapshot, isSittingFrom);
   const idLines = await idLinesOf(app, sitting, snapshot, choices);
@@ -321,10 +326,15 @@ export async function graduate(app: App, sitting: TFile, snapshot: string, choic
 
   // A Piece that is there already, word for word, is what a graduation that was stopped left behind.
   const there = new Map<Planned, TFile>();
+  const empty = new Map<Planned, TFile>();
   for (const p of plan.pieces) {
     const file = app.vault.getFileByPath(p.path);
     if (!file) continue;
     const text = await app.vault.read(file);
+    if (text === '' && fillsEmpty) {
+      empty.set(p, file);
+      continue;
+    }
     if (text !== p.text) throw new Refused(text && p.text.startsWith(text) ? unfinished(p.name, p.folder) : taken(p.name, p.folder));
     there.set(p, file);
   }
@@ -333,7 +343,9 @@ export async function graduate(app: App, sitting: TFile, snapshot: string, choic
   const made: TFile[] = [];
   for (const p of plan.pieces) {
     try {
-      const file = there.get(p) ?? await app.vault.create(p.path, p.text);
+      const blank = empty.get(p);
+      if (blank) await app.vault.process(blank, (is) => is || p.text);
+      const file = there.get(p) ?? blank ?? await app.vault.create(p.path, p.text);
       if (await app.vault.read(file) !== p.text) throw new Error('what is on disk is not what was written');
       made.push(file);
     } catch (e) {
@@ -476,6 +488,37 @@ export async function relinked(app: App, file: TFile, change: (text: string) => 
     console.error('[keep-writing]', e);
   }
   return false;
+}
+
+/**
+ * After a stop: point every link that still names the Sitting for these blocks at the Piece that has them. Each note is
+ * read, because the index can be older than what was written since. Returns the notes that were changed, those that could
+ * not be saved, and those with a link to a block in `lost`, which is in no Piece.
+ */
+export async function followLinks(app: App, sitting: TFile, moved: Map<string, string>, lost: Set<string>): Promise<Record<'followed' | 'unsaved' | 'dead', string[]>> {
+  const out: Record<'followed' | 'unsaved' | 'dead', string[]> = { followed: [], unsaved: [], dead: [] };
+  const ids = new Set([...moved.keys(), ...lost]);
+  if (ids.size === 0) return out;
+  for (const file of app.vault.getMarkdownFiles()) {
+    if (file.path === sitting.path) continue;
+    const isSitting = (path: string): boolean => app.metadataCache.getFirstLinkpathDest(path, file.path)?.path === sitting.path;
+    const found = new Set<string>();
+    // Words about a link, in code or in a comment, are not one.
+    const follow = (text: string): string => rewriteLinks(text, ({ path, sub, markdown, code, hidden }) => {
+      const id = /^#\^/.test(sub) ? blockOf(sub) : null;
+      if (!id || !ids.has(id) || !path || markdown || code || hidden || !isSitting(path.trim())) return null;
+      found.add(id);
+      const to = moved.get(id);
+      return to ? { path: to, sub } : null;
+    });
+    // Gone in this moment: then it has no link.
+    const text = await app.vault.cachedRead(file).catch(() => '');
+    if (![...ids].some((id) => text.includes(`#^${id}`))) continue;
+    const isBehind = follow(text) !== text;
+    if ([...found].some((id) => lost.has(id))) out.dead.push(file.basename);
+    if (isBehind) out[await relinked(app, file, follow) ? 'followed' : 'unsaved'].push(file.basename);
+  }
+  return out;
 }
 
 /** Every link Obsidian's index has for a note, and whether the note holds a record: the index does not see the links in a callout there. */

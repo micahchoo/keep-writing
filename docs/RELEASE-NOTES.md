@@ -1,3 +1,28 @@
+# 0.17.0
+
+- **Collect questions from your old notes** is a new command. "Why did I stop drawing?" You asked yourself that in a daily note two years ago, and forgot it. The plugin now finds such questions and shows them to you, three at a time, each with its day and the words around it.
+- Press one, and it is in today's note, with the old paragraph quoted under it and a link to the day. **Keep for later** puts it in `Bank/Custom.md`, where a draw can ask it. **Not this one** takes it away for good.
+- Nothing is asked before you press, and the old note is never changed. It works without AI, and nothing is sent.
+- Not every question mark is a question to yourself. Quotations, tasks, titles, links, code, and questions that you answered in the next words are left out. Some errands and some questions to other people still come, most of them at the end of the list. The guide says how often.
+- The way there is also the first line of **Ask my own…**.
+- When Obsidian is closed in the middle of a graduation, by a crash or by a phone that ends the app, the plugin finishes it at the next start and says so. Until now, the words then stood in the daily note and in the piece, or links in other notes led to nothing. When you changed the answer or the piece since, it changes nothing and names the notes to compare.
+- When another plugin fills a new daily note in the first seconds, the opening question is no longer lost. When you undo the question, it stays away.
+- Text that you paste directly after you choose a question now stands under that question. Until now it went to the top of the note.
+- Letters that you type directly after you give a question a day no longer stop the day from being written.
+- More ways to say a day: "tomorrow!", "this monday", "2 weeks from now", "in a fortnight".
+
+Known limits:
+
+- The plugin looks at signs, such as "Because" after the question. It knows them best in English. A question without a question mark is not found.
+- A refused question can be put back only while the list is open. Later, type it in **Ask my own…**.
+- 0.16.0 can ask a question that you kept with 0.17.0, but shows its link in the question.
+- Letters that a keyboard puts together, as for Chinese or on many phones, are not held back in the first moment after you choose a question. They can still go to the top of the note.
+- When you type in the very moment in which an empty new daily note opens, the first letter can be lost. This occurs in Obsidian without the plugin too.
+- When a sync writes the daily note in the moment in which Obsidian saves it, a line from that sync can still be lost. This occurs in Obsidian without the plugin too.
+- You type the day in English words or as 2027-03-12.
+
+Tested in phone emulation. Not tested with a real phone or with a real screen reader.
+
 # 0.16.0
 
 - **Ask me this on another day** is a new command. Some questions come too early: "is the new job good?" is a question for the spring. Put the cursor on a question with nothing under it, run the command, and pick a day or type one, such as "in 3 weeks", "monday" or "12 march". On that day the question opens your new daily note, in place of a question by chance.

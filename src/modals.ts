@@ -13,7 +13,7 @@
 
 import { Modal, Setting, SuggestModal } from 'obsidian';
 import type { App } from 'obsidian';
-import { NO_REGISTER } from './bank';
+import { NO_REGISTER, askedIn } from './bank';
 import type { BankQuestion } from './bank';
 import { matchShelf } from './interview';
 import type { Shelved } from './interview';
@@ -105,7 +105,10 @@ function renderChoice<T>(choice: Choice<T>, el: HTMLElement): void {
 }
 
 /** What Ask my own hands back: a question off the shelf, or the words for a new one. */
-export type OwnPick = { kind: 'shelf'; question: BankQuestion } | { kind: 'new' | 'later'; words: string };
+export type OwnPick = { kind: 'shelf'; question: BankQuestion } | { kind: 'new' | 'later'; words: string } | { kind: 'notes' };
+
+/** Before anything is typed. Somebody who is about to write a question may have written it already. */
+const NOTES_ROW: Choice<OwnPick> = { value: { kind: 'notes' }, title: 'Questions you asked yourself…', note: 'from your old daily notes, in your own words' };
 
 /** Rows shown at once; the last two are kept for a question that is new. */
 const SHELF_ROWS = 50;
@@ -131,9 +134,10 @@ export class AskOwnModal extends SuggestModal<Choice<OwnPick>> {
   getSuggestions(query: string): Choice<OwnPick>[] {
     const words = query.replace(/\s+/g, ' ').trim();
     const rows: Choice<OwnPick>[] = matchShelf(this.shelf, words)
-      .slice(0, words ? SHELF_ROWS - 2 : SHELF_ROWS)
+      .slice(0, words ? SHELF_ROWS - 2 : SHELF_ROWS - 1)
       .map(shelvedChoice);
-    if (words) rows.push({ value: { kind: 'new', words }, title: `New question: ${words}`, note: `kept in ${this.customPath}` }, { value: { kind: 'later', words }, title: `On another day: ${words}`, note: 'you pick the day, and go on writing' });
+    if (!words) rows.unshift(NOTES_ROW);
+    else rows.push({ value: { kind: 'new', words }, title: `New question: ${words}`, note: `kept in ${this.customPath}` }, { value: { kind: 'later', words }, title: `On another day: ${words}`, note: 'you pick the day, and go on writing' });
     return rows;
   }
 
@@ -148,6 +152,7 @@ export class AskOwnModal extends SuggestModal<Choice<OwnPick>> {
 
 function shelvedChoice({ question, answeredIn }: Shelved): Choice<OwnPick> {
   const note = [question.register, question.bankPath.replace(/\.md$/, '')].filter((part) => part !== NO_REGISTER);
+  if (question.origin) note.unshift(askedIn(question));
   if (answeredIn) note.push(`answered in ${answeredIn}`);
   return { value: { kind: 'shelf', question }, title: question.text, note: note.join(' · ') };
 }

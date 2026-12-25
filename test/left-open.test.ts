@@ -8,7 +8,7 @@ import { parseAsks, standingAsks, withLetGo, withoutLetGo } from '../src/asks';
 import { dayOfNote, isCopyName, isNewDay } from '../src/daily';
 import { LeftOpen, openIn } from '../src/left-open';
 import type { Day, LeftAsk } from '../src/left-open';
-import { holdsWords } from '../src/left-open-modal';
+import { holdsWords } from '../src/question-list';
 import { answerCursor } from '../src/place';
 import { fakeVault, mulberry32 } from './fake-vault';
 

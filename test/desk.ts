@@ -27,6 +27,7 @@ interface Inside {
   buildModel(): unknown;
   saveSettings(): Promise<void>;
   saveData(): Promise<void>;
+  loadData(): Promise<unknown>;
   markUnderCursor(view: unknown, line: number): Promise<void>;
   finishUnderCursor(view: unknown, line: number): Promise<void>;
 }
@@ -40,6 +41,7 @@ export function desk(v: FakeVault, settings: Partial<typeof DEFAULT_SETTINGS> = 
   plugin.app = Object.assign(v.app, { secretStorage: { getSecret: () => '', setSecret: () => {} } });
   plugin.settings = { ...DEFAULT_SETTINGS, enableModel: true, baseUrl: 'http://127.0.0.1:9/v1', model: 'stand-in', ...settings };
   plugin.saveData = async () => {};
+  plugin.loadData = async () => null;
   plugin.model = plugin.buildModel();
   const surface = { notices: said, landing: true };
   plugin.interview = new Interview(plugin as never, {

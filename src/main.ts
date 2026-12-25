@@ -11,7 +11,7 @@
 
 import { MarkdownView, Notice, Platform, Plugin, TFile, editorInfoField } from 'obsidian';
 import type { App, Menu, WorkspaceLeaf } from 'obsidian';
-import { CUSTOM_BANK } from './bank';
+import { CUSTOM_BANK, askedIn } from './bank';
 import type { Drawn } from './bank';
 import { Asking, SETTINGS_CHANGED } from './asking';
 import { AskingView } from './asking-view';
@@ -26,6 +26,7 @@ import type { Model } from './model';
 import { BankInstallModal, offerBankUpdate } from './bank-modals';
 import { INVITATION_WHERE, LENS_VERSION, REVISIT_WHERE, readLens, upgradeLens } from './lens';
 import { GraduateModal } from './graduate-modal';
+import { StoppedGraduation } from './stopped-graduation';
 import { canTakeBack, nameOf } from './take-back';
 import type { Graduate } from './take-back';
 import { agreeToTakeBack, sayGraduated } from './take-back-modal';
@@ -39,6 +40,7 @@ import { WrittenIn } from './written-in';
 import { RETURN_TO, answerCursor, cursorAt, spotAt } from './place';
 import type { Cursor, Found } from './place';
 import { LeftOpenModal } from './left-open-modal';
+import { OwnQuestionsModal } from './own-questions-modal';
 import { endPress } from './one-press';
 import { oldText } from './read-again';
 import type { OldText } from './read-again';
@@ -47,7 +49,7 @@ import type { LeftAt } from './read-again-modal';
 import { LeaveModal, PlaceModal, PlaceNotice, Typing, isTodaysNote } from './place-offer';
 import { formatRef } from './refs';
 import { Refused, refusalLine } from './refusal';
-import { DEFAULT_SETTINGS, KeepWritingSettingTab, keepBanksFresh, keepFoldersFresh, readSettings, settingsToSave } from './settings';
+import { DEFAULT_SETTINGS, KeepWritingSettingTab, keepBanksFresh, keepFoldersFresh, readSettings, refusedIn, settingsToSave } from './settings';
 import { STARTER_BANK } from './starter-bank';
 import { TypedAhead } from './typed-ahead';
 import type { KeepWritingSettings, ReadSettings } from './settings';
@@ -84,6 +86,7 @@ const SET_UP = 'Set up keep-writing';
 const UPDATE = 'Add new questions to installed banks';
 const GRADUATE = 'Graduate threads to pieces';
 const TAKE_BACK = 'Take back a graduation';
+const COLLECT = 'Collect questions from your old notes';
 const DOCTOR = 'Check and repair the question banks';
 
 /**
@@ -175,6 +178,7 @@ export default class KeepWritingPlugin extends Plugin {
   /** The Interview's last message. The next replaces it, so two presses never leave two on the screen. */
   private said: Notice | null = null;
   private placeNotice!: PlaceNotice;
+  stopped!: StoppedGraduation;
   private typing = new Typing();
   private ahead!: TypedAhead;
   /** Words typed for a place and not saved, because the form was closed. Offered when it opens again. */
@@ -192,6 +196,12 @@ export default class KeepWritingPlugin extends Plugin {
       settle: (file) => settle(this.app, file),
       leave: (from, to) => this.leaveNote(from, to),
     });
+
+    this.stopped = new StoppedGraduation(this.app, `${this.dataFolder}/graduating.json`);
+    this.app.workspace.onLayoutReady(() => this.run(async () => {
+      const said = await this.stopped.goOn(() => this.unloaded);
+      if (said && !this.unloaded) new Notice(said, WORDS_MS);
+    }));
 
     this.asking = new Asking({
       app: this.app,
@@ -211,7 +221,7 @@ export default class KeepWritingPlugin extends Plugin {
       standing: () => !!this.said?.messageEl.isConnected,
       hide: () => this.said?.hide(),
     });
-    this.register(() => { this.asking.requests.clear(); this.askingView.close(); this.leftOpen?.close(); this.reading?.close(); });
+    this.register(() => { this.asking.requests.clear(); this.askingView.close(); this.leftOpen?.close(); this.ownQuestions?.close(); this.reading?.close(); });
 
     this.registerEvent(this.app.vault.on('rename', (file, from) => { if (file instanceof TFile) this.asking.renamed(file, from); }));
 
@@ -272,6 +282,7 @@ export default class KeepWritingPlugin extends Plugin {
     });
     this.addCommand({ id: 'show-questions', name: SHOW_QUESTIONS, icon: 'messages-square', callback: () => this.run(() => this.asking.open()) });
     this.addCommand({ id: 'show-open-questions', name: LEFT_OPEN, icon: 'message-circle-dashed', callback: () => this.openLeftOpen() });
+    this.addCommand({ id: 'collect-own-questions', name: COLLECT, icon: 'text-search', callback: () => this.openOwnQuestions() });
     this.addCommand({ id: 'read-again', name: READ_AGAIN, icon: 'book-open', callback: () => this.openReadAgain() });
     this.addCommand({
       id: 'answer-again',
@@ -498,6 +509,49 @@ export default class KeepWritingPlugin extends Plugin {
     this.leftOpen.open();
   }
 
+  /** Questions from the old daily notes. One list at a time too. */
+  private ownQuestions: OwnQuestionsModal | null = null;
+
+  private openOwnQuestions(): void {
+    if (this.unloaded || this.ownQuestions?.isShowing) return;
+    this.ownQuestions = new OwnQuestionsModal(this.app, `${this.settings.bankFolder}/${CUSTOM_BANK}`, {
+      rules: async () => {
+        // One that was refused on another device can have come since this one started.
+        this.settings.refusedQuestions = [...new Set([...this.settings.refusedQuestions, ...refusedIn(await this.loadData())])];
+        return this.interview.ownQuestionRules();
+      },
+      refuses: (found) => this.interview.refusesQuestion(found),
+      ask: (found) => {
+        let into: TFile | null = null;
+        this.into(async () => {
+          into = await this.openToday();
+          await this.showForWriting(into);
+          await this.interview.askQuestion(into, found);
+        }, () => into);
+      },
+      keep: (found) => this.interview.keepQuestion(found),
+      unkeep: (found) => this.interview.unkeepQuestion(found),
+      refuse: (found, isRefused) => this.refuseQuestion(found.id, isRefused),
+      draw: () => this.run(() => this.drawQuestion()),
+    });
+    this.ownQuestions.open();
+  }
+
+  /** What was refused on another device since this one started is in the file, and stays refused. */
+  private async refuseQuestion(id: string, isRefused: boolean): Promise<void> {
+    const refused = new Set([...this.settings.refusedQuestions, ...refusedIn(await this.loadData())]);
+    if (isRefused) refused.add(id);
+    else refused.delete(id);
+    const before = this.settings.refusedQuestions;
+    this.settings.refusedQuestions = [...refused];
+    try {
+      await this.persistSettings();
+    } catch (e) {
+      this.settings.refusedQuestions = before;
+      throw e;
+    }
+  }
+
   /** An old text to read. One page at a time, as with the list above. */
   private reading: ReadAgainModal | null = null;
   /** The texts that were shown since Obsidian was opened. It is written nowhere. */
@@ -556,7 +610,8 @@ export default class KeepWritingPlugin extends Plugin {
     const skipped = skippedLines(this.app, this.settings.bankFolder);
     if (skipped) new Notice(`${skipped} bank line${skipped === 1 ? ' has' : 's have'} no id and cannot be found. Run "${DOCTOR}".`);
     new AskOwnModal(this.app, shelf, `${this.settings.bankFolder}/${CUSTOM_BANK}`, (pick) => {
-      if (pick.kind === 'shelf') this.into(() => this.interview.askShelved(sitting, pick.question));
+      if (pick.kind === 'notes') this.openOwnQuestions();
+      else if (pick.kind === 'shelf') this.into(() => this.interview.askShelved(sitting, pick.question));
       else if (pick.kind === 'new') this.into(() => this.interview.askOwn(sitting, pick.words));
       else new DayModal(this.app, pick.words, dayStamp(new Date()), null, (day) => this.run(() => this.interview.askOwn(sitting, pick.words, day))).open();
     }).open();
@@ -608,7 +663,11 @@ export default class KeepWritingPlugin extends Plugin {
       const today = dayStamp(new Date());
       // The day of a question that came back is over.
       const set = ask.due && ask.due > today ? ask.due : null;
-      new DayModal(this.app, ask.question, today, set, (day) => this.run(() => this.inTurn(() => this.interview.setDay(ask, day)))).open();
+      new DayModal(this.app, ask.question, today, set, (day) => {
+        // Typed at the end of the question while its day was written, a letter made it a question with words under it.
+        this.ahead.begin();
+        this.run(() => this.inTurn(() => this.interview.setDay(ask, day)).finally(() => { this.ahead.end(); }));
+      }).open();
     });
   }
 
@@ -1140,6 +1199,8 @@ export default class KeepWritingPlugin extends Plugin {
     await this.saveData(settingsToSave(this.settings, this.unread));
   }
   async saveSettings(): Promise<void> {
+    // Another device can have refused questions since this one started: this save must not bring them back.
+    this.settings.refusedQuestions = [...new Set([...this.settings.refusedQuestions, ...refusedIn(await this.loadData())])];
     this.app.secretStorage.setSecret('keep-writing-api-key', this.settings.apiKey);
     if ((this.app.secretStorage.getSecret('keep-writing-api-key') ?? '') !== this.settings.apiKey) throw new Error('Could not save the API key to Obsidian secret storage.');
     await this.persistSettings();
@@ -1175,7 +1236,7 @@ function backChoice(back: DueAsk): Choice<DueAsk> {
 
 function drawnChoice(drawn: Drawn, place: Found | null): Choice<Drawn> {
   if (drawn.source.kind === 'question') {
-    const parts = [drawn.source.register, formatRef(drawn.source.ref)];
+    const parts = [askedIn(drawn.source) || drawn.source.register, formatRef(drawn.source.ref)];
     if (drawn.due) parts.push(`comes back on ${drawn.due} if you leave it open`);
     return { value: drawn, title: drawn.source.text, note: parts.join(' · ') };
   }

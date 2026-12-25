@@ -274,6 +274,11 @@ body:not(.is-mobile) .modal.kw-read {
   }
 }
 
+/* Two buttons beside the question where there is room for both, and under it, side by side, where there is not. */
+.kw-own .kw-left-row .kw-left-ask {
+  flex-basis: 18em;
+}
+
 /* With forced colours a shadow is not drawn, and an outline that has no colour is. */
 .modal.kw-left button:focus-visible,
 .modal.kw-left input:focus-visible {
