@@ -12,13 +12,14 @@ A blank page stops you; a question doesn't. keep-writing puts one into your dail
 
 - **Starts the day for you.** Adds an opening question to a new daily note when a bank has unanswered questions. Works without AI.
 - **Draws a question** into today's note. Three to choose from — pick one, or press Escape and nothing is written.
-- **Asks your own.** Under the three is **Ask my own…**: search every bank, answered questions included, or type a new question. A new one is kept in `Bank/Custom.md`, where any line you type, on any device, is a question.
+- **Asks your own.** Under the three is **Ask my own…**: search every bank, answered questions included, or type a new question. An answered one brings your old answer with it. A new one is kept in `Bank/Custom.md`, where any line you type, on any device, is a question.
 - **Turns your old writing into new questions.** Highlight a paragraph and you are asked about *that paragraph*. Let the draw find one and you get a question about your life *now* — most of what it can reach is years old, and a question about 2020 is a question for whoever you were then. Any paragraph in the folders you choose counts, as it is; nothing is added to it.
 - **Lets you rewrite how it asks.** The AI's instructions are in settings: who is asking, and where it looks for each kind of question. The reply format stays fixed, so no edit can stop the questions, and every box has a way back to its default.
 - **Lets you stop.** **Finish for now** keeps your answer and links it to its question. No model is called and no question comes after it.
 - **Follows up, when you ask.** Mark an answer done, and the model reads it and makes the next questions. Write on while it works: no list opens by itself, and the questions wait until you ask to see them. You can stop it.
 - **Finds the questions you left open.** Three at a time, the newest first, with a search through all of them. Press one, and the cursor is under it. Will you never answer it? Let it go. Works without AI.
 - **Gives you an old text to read again.** One of your own, three weeks old or older, without its name and its date, so that you can read it as if somebody else had written it. From there, one press leads to writing about it. Works without AI.
+- **Lets you answer again.** A year later you would answer it otherwise. The question goes into today's note, with your old answer folded in it, closed until you open it. Both answers stay as you wrote them. Works without AI.
 - **Opens where you stopped.** Leave a place to return to, with one press or in your own words, in any note. The next time you open today's note it offers that place: go there, later, or drop it. Works without AI.
 - **Links every answer** to the question that caused it, which is what stops a question coming back once you have answered it.
 - **Grows pieces out of days.** A question and its follow-ups can leave the daily note and become a piece of its own, with every link following the words. Changed your mind, today or next year? Take it back: the words return to their place under their questions, with all that you wrote in the piece since.
@@ -41,7 +42,7 @@ On first run, **Set up keep-writing** finds your daily notes, lists the folders 
 ▏
 ```
 
-![The draw offering three sources: two bank questions with their kind and address underneath, and one paragraph the owner wrote a week earlier, marked as a revisit.](https://raw.githubusercontent.com/micahchoo/keep-writing/main/docs/img/draw.png)
+![The draw, with six rows: a paragraph that the owner wrote in an earlier daily note, marked as a revisit; two bank questions with their kind and address underneath; and then Ask my own, Read an old text of yours, and One you left open.](https://raw.githubusercontent.com/micahchoo/keep-writing/main/docs/img/draw.png)
 
 4. Write. Then, with the cursor still in your answer, choose how to end:
    - **Finish for now** keeps the answer and stops there.
@@ -63,6 +64,7 @@ On the editor's right-click menu under **keep-writing**, and in the command pale
 | **Stop making questions** | Ends every request that is under way. Your server may still work on the last one for a while. |
 | **Show the questions you left open** | Questions in your daily notes with nothing written under them. Press one to write its answer, or **Let it go**. It is also the last line of the draw. |
 | **Read an old text again** | Shows one old text of yours. Ask the person who wrote it something, take another text, or see where it is from. Reading changes nothing. It is in the draw too. |
+| **Answer this question again** | With the cursor in an old answer. Asks the same question in today's note, with what you wrote before folded in it. |
 | **Leave a place to return to** | Keeps where you are, in any note. **Leave a place, in your own words** lets you say what to come back to. |
 | **Return to the place you left** | Shows the place that waits, whenever you want it. |
 | **Ask about the selection** | Highlight text in **any** note and be asked about it. The question lands in today's note. |
@@ -77,7 +79,7 @@ On the editor's right-click menu under **keep-writing**, and in the command pale
 
 ## On a phone
 
-Where the editor menu opens on a phone, its keep-writing actions are listed flat, because a submenu wants a hover. The quickest way in is the toolbar: in Settings → Toolbar, add **keep-writing: Draw a question**, **keep-writing: Finish for now** and **keep-writing: Leave a place to return to**. Finish has a check mark and Leave a place has a bookmark. **Mark this answer done, and follow up** has a speech bubble with an arrow. A phone has no status bar, so add **keep-writing: Show the questions you asked for** too, with its two speech bubbles. **keep-writing: Show the questions you left open** has a dashed bubble, and **keep-writing: Read an old text again** has an open book.
+Where the editor menu opens on a phone, its keep-writing actions are listed flat, because a submenu wants a hover. The quickest way in is the toolbar: in Settings → Toolbar, add **keep-writing: Draw a question**, **keep-writing: Finish for now** and **keep-writing: Leave a place to return to**. Finish has a check mark and Leave a place has a bookmark. **Mark this answer done, and follow up** has a speech bubble with an arrow. A phone has no status bar, so add **keep-writing: Show the questions you asked for** too, with its two speech bubbles. **keep-writing: Show the questions you left open** has a dashed bubble, **keep-writing: Read an old text again** has an open book, and **keep-writing: Answer this question again** has two arrows in a ring.
 
 ## Settings
 
@@ -106,7 +108,7 @@ To import a finished bank or get instructions for your agent, see [Choose, impor
 
 ## More
 
-The [guide](docs/guide.md) covers where questions come from and how the bank is built, spending a day on one note, reading an old text again, picking up where you stopped, how the three model jobs differ, how to change how it asks, and how to read your vault in graph view.
+The [guide](docs/guide.md) covers where questions come from and how the bank is built, spending a day on one note, reading an old text again, answering a question again, picking up where you stopped, how the three model jobs differ, how to change how it asks, and how to read your vault in graph view.
 
 ## Licence
 

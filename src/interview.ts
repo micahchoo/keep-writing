@@ -21,11 +21,13 @@
 
 import type { App, TFile } from 'obsidian';
 import { normalizePath } from 'obsidian';
-import { answerText, askAt, askWithId, idStands, asksIn, asksOf, findAnswer, insertAsk, headingReason, insertFirstAsk, keptId, markAnswered, parseAsks, pickAnswer, questionsAbout } from './asks';
-import type { Ask, AskOptions, FindLine, Marked, PickedAnswer } from './asks';
+import { answerText, askAt, askWithId, idStands, asksIn, asksOf, findAnswer, insertAsk, headingReason, insertFirstAsk, keptId, markAnswered, parseAsks, pickAnswer, questionsAbout, standingAsks } from './asks';
+import type { Ask, AskOptions, FindLine, Marked, PickedAnswer, StandingAsk } from './asks';
 import { CUSTOM_BANK, bankJar, bankNotes, drawMany, isBankNote, loadBank, parseBankLine, parseDue, pickBankQuestion, questionAt } from './bank';
 import type { BankQuestion, Drawn, JarCounts } from './bank';
 import { ensureCustomBank } from './bank-authoring';
+import { answersBefore, foldsOf, isQuestion } from './answers-before';
+import type { Pointed, Question } from './answers-before';
 import { answeredBy, saysItAnswers } from './links';
 import { NOTE_CHANGED, addressSource } from './blocks';
 import { runClosing } from './closing';
@@ -36,6 +38,7 @@ import { CRAFT_LENS, FOLLOW_UP_LENS, INVITATION_LENS, STANCE, lensText } from '.
 import { graduate } from './graduation';
 import type { Graduated, PieceChoice } from './graduation';
 import type { Composed, Model, RevisitCandidate, SectionText } from './model';
+import { paragraphAt } from './paragraphs';
 import type { Paragraph } from './paragraphs';
 import { closePlace, excerptOf, isRested, leavePlace, waitingPlace } from './place';
 import type { Found } from './place';
@@ -43,7 +46,7 @@ import { oneByOne } from './one-by-one';
 import { holdsPassage } from './read-again';
 import type { OldText } from './read-again';
 import { Refused, refusalLine } from './refusal';
-import { keyOfRef, parseRef, refOf, virtualId } from './refs';
+import { keyOfRef, parseRef, refOf, resolveRef, virtualId } from './refs';
 import type { Ref } from './refs';
 import { selectionParagraph } from './selection';
 import type { KeepWritingSettings } from './settings';
@@ -164,6 +167,13 @@ export interface FollowUps extends Composed<string> {
   read: string;
 }
 
+/** A question that is to be answered again, as it was read at the press. */
+export interface Again extends Question {
+  /** The words it was asked about, when it came from the owner's own. Without them it can say nothing: "who told you that?" */
+  about: string;
+  pointed: Pointed;
+}
+
 /** What became of the words that questions were made from. Questions about words that are gone cannot be asked. */
 export type Standing = 'same' | 'changed' | 'gone';
 
@@ -208,6 +218,13 @@ const EARLIER = ' What you wrote for earlier places is still in the properties o
 
 /** Pure: said of an answer that is not where it was. It cannot be known which of the three it was. */
 export const goneLine = (file: TFile): string => `The answer is not in ${file.basename} now: it was moved, deleted, or lost its block id.`;
+
+/** Said when an answer is kept whose question was asked again: now is the time to look. */
+const BESIDE = ' What you wrote before is folded in the question.';
+
+/** Pure: the Ask a line belongs to, with what stands under smaller headings in its answer. */
+const answeredAt = (document: string, line: number): StandingAsk | null =>
+  standingAsks(document).find((a) => a.callout.start <= line && line < a.answer.end) ?? null;
 
 const NO_PIECE_FOLDER = 'Add a folder for your writing in settings first. A Piece goes into one of them.';
 const NO_THREAD = 'Nothing here is answered yet, so there is no thread to graduate.';
@@ -403,7 +420,12 @@ export class Interview {
   /** Place a question picked off the shelf, with its due when it carries one. */
   async askShelved(sitting: TFile, question: BankQuestion): Promise<void> {
     const due = question.due ? parseDue(question.due, new Date()) : null;
-    await this.accept(sitting, due ? { source: question, due } : { source: question });
+    await this.ask(sitting, question.text, question.ref, { ...(due ? { due } : {}), folds: await this.foldsFor(sitting, question) });
+  }
+
+  /** The answers from before to a question of a bank, as its callout carries them. */
+  private async foldsFor(sitting: TFile, { text, ref, key }: Pick<BankQuestion, 'text' | 'ref' | 'key'>): Promise<string[]> {
+    return foldsOf(await answersBefore(this.app, this.host.settings, { question: text, source: ref, key }, sitting));
   }
 
   /**
@@ -436,7 +458,8 @@ export class Interview {
     const held = (await loadBank(this.app, file, bankFolder)).some((q) => q.ref.blockId === ref.blockId);
     if (!held) await this.app.vault.process(file, (data) => `${data}${data === '' || data.endsWith('\n') ? '' : '\n'}- ${line}\n`);
     const due = parts.due ? parseDue(parts.due, new Date()) : null;
-    await this.ask(sitting, parts.text, ref, due ? { due } : {});
+    const folds = held ? await this.foldsFor(sitting, { text: parts.text, ref, key: `${file.path}#^${ref.blockId ?? ''}` }) : [];
+    await this.ask(sitting, parts.text, ref, { ...(due ? { due } : {}), folds });
   }
 
   /** Write a drawn Bank question as an Ask, and put the cursor under it. */
@@ -598,6 +621,61 @@ export class Interview {
     return this.acceptFrom(sitting, paragraph, { question: asked.replace(/\s+/g, ' ').trim() || STRANGER_QUESTION });
   }
 
+  // -------------------------------------------------------------------------
+  // Answering a question again (answers-before.ts)
+
+  /** Whether the line is in an answer that can be answered again, or on its question. Writes nothing. */
+  hasAnswerAt({ file, line, document }: Picked): boolean {
+    return isSitting(file, this.host.settings.sittingsFolder) && !!answeredAt(document, line)?.firstParagraph;
+  }
+
+  /**
+   * The question of the answer the owner is in, to be asked again in another note. It is read here, before that note opens.
+   * It refuses by throwing, in one line the owner reads.
+   */
+  async againFrom({ file, line, document }: Picked): Promise<Again> {
+    const { sittingsFolder, bankFolder } = this.host.settings;
+    if (!isSitting(file, sittingsFolder)) throw new Refused('Open the daily note that holds the answer first. A question of a bank is also in “Ask my own…”, wherever you answered it.');
+    const ask = answeredAt(document, line);
+    const written = ask && parseRef(ask.sourceRef);
+    if (!written) throw new Refused('Put the cursor in an answer, or on its question, then try again.');
+    if (!ask.firstParagraph) throw new Refused('Nothing is written under this question yet. Write your first answer there.');
+    const at = resolveRef(this.app, written, file.path);
+    const source = at ? refOf(at.file, at.blockId) : written;
+    const isBank = !!at?.file.path.startsWith(`${bankFolder}/`);
+    const about = ask.pasted || (isBank ? '' : (await paragraphAt(this.app, source, sittingsFolder))?.text ?? '');
+    return { question: ask.question, source, key: keyOfRef(this.app, written, file.path), about, pointed: { file, document } };
+  }
+
+  /** The same for a text that was read on its page: the answer it is a part of is looked for in the note as it is now. */
+  async againFromText({ paragraph, question }: OldText): Promise<Again> {
+    const file = this.now(paragraph.file);
+    const document = file ? await this.app.vault.cachedRead(file) : '';
+    const first = paragraph.text;
+    let line = -1;
+    for (let at = document.indexOf(first); at >= 0 && first; at = document.indexOf(first, at + 1)) {
+      const here = document.slice(0, at).split('\n').length - 1;
+      if (answeredAt(document, here)?.question === question) line = here;
+    }
+    if (!file || line < 0) throw new Refused(TEXT_CHANGED);
+    return this.againFrom({ file, line, document });
+  }
+
+  /**
+   * Ask it again in this Sitting, with every answer from before folded in it. The notes that hold those are not written. A
+   * Sitting that has the question already is not asked twice: that Ask is handed back, for the cursor to go there.
+   */
+  async answerAgain(sitting: TFile, again: Again): Promise<Ask | null> {
+    const into = this.now(sitting);
+    if (!into) throw new Refused(`${sitting.basename} is gone, so the question was not asked.`);
+    const text = openView(this.app, into)?.getViewData() ?? (await this.app.vault.cachedRead(into));
+    const here = standingAsks(text).filter((a) => isQuestion(this.app, a, into, again, this.host.settings.bankFolder)).at(-1);
+    if (here) return here;
+    const folds = foldsOf(await answersBefore(this.app, this.host.settings, again, into, again.pointed));
+    await this.ask(into, again.question, again.source, { ...(again.about ? { paste: again.about } : {}), folds });
+    return null;
+  }
+
   /** The note as the vault has it now: after a delete and a restore it is another object. */
   private now(file: TFile): TFile | null {
     return this.app.vault.getFileByPath(file.path);
@@ -672,7 +750,7 @@ export class Interview {
       // an ordinary question does not. The source decides, never the file it
       // sits in. It runs before the owner is told the answer is kept, and once:
       // finishing an old answer again must not put its place before a newer one.
-      if (wrote) this.surface.notice(`Answer kept, and linked to its question.${source ? await this.closing(file, source, marked.ref, bankFolder) : ''}`);
+      if (wrote) this.surface.notice(`Answer kept, and linked to its question.${ask.again ? BESIDE : ''}${source ? await this.closing(file, source, marked.ref, bankFolder) : ''}`);
       return { ref: marked.ref, ask, already: !wrote };
     }
     this.surface.notice(NOTE_CHANGED);

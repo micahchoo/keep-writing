@@ -87,3 +87,10 @@ describe('headingAbove', () => {
     expect(headingAbove(null, 9)).toBe('');
   });
 });
+
+test('a paragraph in a script without spaces is one to the draw, and a remark in it is not', () => {
+  const zh = '那年夏天井里没有水，我们每天从河边把水挑上来，走在路上谁也没有唱歌。';
+  const th = 'ปีนั้นบ่อน้ำแห้ง เราจึงต้องหาบน้ำขึ้นมาจากแม่น้ำทุกวันก่อนที่อากาศจะร้อน และไม่มีใครร้องเพลงเลย';
+  for (const text of [zh, th, 'その年は井戸が涸れて、わたしたちは毎日川から水を運んだ。']) expect(readsAsParagraph(text)).toBe(true);
+  for (const text of ['井里没有水。', 'บ่อน้ำแห้ง']) expect(readsAsParagraph(text)).toBe(false);
+});

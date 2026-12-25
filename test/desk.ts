@@ -55,6 +55,7 @@ export function desk(v: FakeVault, settings: Partial<typeof DEFAULT_SETTINGS> = 
     modelOn: () => plugin.settings.enableModel,
     say: (message) => { said.push(message); },
     run: (job) => { void job().catch((e: unknown) => { said.push(String(e)); }); },
+    into: (job) => { void job().catch((e: unknown) => { said.push(String(e)); }); },
     list: () => { out.rows++; },
     begun: (request) => { begun.push(request); },
     changed: () => {},

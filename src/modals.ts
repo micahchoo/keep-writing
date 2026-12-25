@@ -194,10 +194,22 @@ export class OfferModal extends Modal {
   }
 }
 
-/** Tell a screen reader that this is a dialog, and which: Obsidian gives a Modal neither a role nor a name. */
+/**
+ * Tell a screen reader that this is a dialog, and which: Obsidian gives a Modal neither a role nor a name. And keep the Tab
+ * key in it: from the last button the focus went to the note behind, where nobody could see it.
+ */
 export function nameDialog({ modalEl, titleEl }: Modal): void {
   titleEl.id ||= `kw-dialog-${++named}`;
   modalEl.setAttrs({ role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': titleEl.id });
+  modalEl.addEventListener('keydown', (e) => {
+    if (e.key !== 'Tab' || e.ctrlKey || e.metaKey || e.altKey) return;
+    const stops = Array.from(modalEl.querySelectorAll<HTMLElement>('button, input, textarea, select, a[href], [tabindex]')).filter((el) => el.tabIndex >= 0 && !el.hasAttribute('disabled') && el.isShown());
+    const at = modalEl.doc.activeElement;
+    const [first, last] = [stops[0], stops.at(-1)];
+    if (at !== (e.shiftKey ? first : last) && stops.some((el) => el === at)) return;
+    e.preventDefault();
+    (e.shiftKey ? last : first)?.focus();
+  });
 }
 
 let named = 0;

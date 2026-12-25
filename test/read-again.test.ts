@@ -1,6 +1,7 @@
 // An old text to read again: which one comes, what is on the page, and what is written when somebody writes about it.
 
 import { describe, expect, test } from 'bun:test';
+import { withoutIds } from '../src/blocks';
 import { composeRevisit } from '../src/bonsai';
 import { Interview, STRANGER_QUESTION } from '../src/interview';
 import { oldText, pageOf } from '../src/read-again';
@@ -42,6 +43,13 @@ describe('which text comes', () => {
     expect(await from({
       'Pieces/About.md': `---\nstatus: page\n---\n${LONG}\n`, 'Pieces/Templates/Day.md': LONG, 'Sittings/2025-01-01.sync-conflict-20260101-101010-ABC.md': LONG, 'Pieces/Good.md': LONG,
     })).toEqual(['Pieces/Good.md']);
+  });
+
+  test('not what somebody else wrote, and not a folder that Obsidian leaves out', async () => {
+    expect((await from({
+      'Pieces/Clip.md': `---\nsource: "https://example.org/a"\n---\n${LONG}\n`, 'Pieces/List.md': `---\nsource:\n  - https://example.org/a\n---\n${LONG}\n`, 'Pieces/Tag.md': `---\ntags:\n  - clippings\n---\n${LONG}\n`,
+      'Pieces/Mine.md': `---\nsource: my own diary\ntags:\n  - garden\n---\n${LONG}\n`, 'Pieces/Attic/x.md': LONG,
+    }, (v) => { Object.assign(v.app.metadataCache, { isUserIgnored: (path: string) => path.startsWith('Pieces/Attic/') }); })).sort()).toEqual(['Pieces/Mine.md']);
   });
 
   test('a note opened lately, a remark, and a note without a known day come only when there is nothing else', async () => {
@@ -233,5 +241,12 @@ describe('writing about it', () => {
       const { messages } = JSON.parse(body) as { messages: { role: string; content: string }[] };
       expect(messages[1]?.content).toBe(`Something they wrote:\n\n${text.page.join('\n\n')}`);
     }
+  });
+});
+
+describe('ids and what looks like one', () => {
+  test('a square at the end of a line is no id; what ends a block is one, also on a line of its own', () => {
+    expect(withoutIds('The field is 10 m ^2\nand the well is deep. ^abc123\n\nMore.\n\n^own1\n\nLast. ^x1\n- item ^i1\n- two ^i2')).toBe('The field is 10 m ^2\nand the well is deep.\n\nMore.\n\nLast.\n- item\n- two');
+    expect(pageOf('It is 10 m ^2\nwide.\n\n^abc123\n\nMore.')).toEqual(['It is 10 m ^2\nwide.', 'More.']);
   });
 });

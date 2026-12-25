@@ -39,6 +39,12 @@ const LET_GO_LINE = /^>\s*let go:\s*\d{4}-\d{2}-\d{2}\s*$/i;
 /** What else we write in a callout: the pasted source, and the embed that stood there until 2026-09-29. */
 const PASTED_LINE = /^>\s*(?:>.*|!\[\[[^\]]*\]\]\s*)?$/;
 const HEADING = /^#{1,6}\s/;
+/** The first line of an answer from before, folded in the question that is asked again. Its words are no source of the question. */
+const FOLD_LINE = /^>\s*>\s*\[!quote\]-\s+What you wrote in \[\[/;
+
+/** Pure: that line without its marks. A callout of Obsidian's own, so it folds without this plugin too. */
+export const foldTitle = (answers: { ref: Ref; name: string }[]): string =>
+  `[!quote]- What you wrote in ${answers.map((a) => `[[${formatRef(a.ref)}|${a.name}]]`).join(', ')}`;
 const ASKED_HEADING = /^#{1,6}\s+Asked\s*$/;
 
 /**
@@ -81,6 +87,8 @@ export interface Ask {
   /** Original answer text, captured with its range before any asynchronous mutation. */
   firstParagraphText?: string;
   answered: boolean;
+  /** It was asked again: answers from before are folded in it. */
+  again?: true;
 }
 
 /**
@@ -132,6 +140,7 @@ export function parseAsks(
     };
     if (ask.firstParagraph) ask.firstParagraphText = lines.slice(ask.firstParagraph.start, ask.firstParagraph.end + 1).join('\n');
     if (due) ask.due = due;
+    if (lines.slice(start + 1, end + 1).some((l) => FOLD_LINE.test(l))) ask.again = true;
     asks.push(ask);
     i = answerEnd;
   }
@@ -197,7 +206,8 @@ export function standingAsks(markdown: string): StandingAsk[] {
       return !(at?.verbatim === 'comment' || (at?.verbatim === 'html' && /^\s*<!--/.test(l)) || (at?.level && HEADING.test(l.trimStart())));
     }));
     const state: AskState = inside.some((l) => LET_GO_LINE.test(l)) ? 'let go' : typed || under ? 'written' : 'open';
-    return [{ ...ask, state, pasted: inside.filter((l) => /^>\s*>/.test(l)).map((l) => l.replace(/^>\s*>\s?/, '')).join('\n') }];
+    const fold = inside.findIndex((l) => FOLD_LINE.test(l));
+    return [{ ...ask, state, pasted: inside.slice(0, fold < 0 ? undefined : fold).filter((l) => /^>\s*>/.test(l)).map((l) => l.replace(/^>\s*>\s?/, '')).join('\n') }];
   });
 }
 
@@ -483,6 +493,8 @@ export interface AskOptions {
    * as `from` or `due`. Embeds were written until 2026-09-29.
    */
   paste?: string;
+  /** Lines of the callout with the answers from before (answers-before.ts#foldsOf). */
+  folds?: string[];
 }
 
 /**
@@ -524,7 +536,7 @@ export function appendAsk(
   sourceRef: string,
   opts: AskOptions = {},
 ): { text: string; cursorLine: number } {
-  const { due, paste } = opts;
+  const { due, paste, folds = [] } = opts;
   const lines = markdown.split('\n');
   let { heading, end: sectionEnd } = askedSection(lines);
   if (heading < 0) {
@@ -540,6 +552,7 @@ export function appendAsk(
   const block = ['', `> [!ask] ${question.trim()}`, `> from [[${sourceRef}]]`];
   if (paste !== undefined) block.push(...paste.split('\n').map((l) => `> > ${l}`.trimEnd()));
   if (due) block.push(`> due: ${due}`);
+  if (folds.length) block.push('>', ...folds);
   block.push('', '');
   lines.splice(insertAt, sectionEnd - insertAt, ...block);
   return { text: lines.join('\n'), cursorLine: insertAt + block.length - 1 };

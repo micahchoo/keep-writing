@@ -5,40 +5,40 @@ import type { App } from 'obsidian';
 
 /** Longer than any system lets pass between the two clicks of a double click. */
 const SECOND_CLICK_MS = 700;
+const CLICKS = ['mousedown', 'mouseup', 'click', 'dblclick'] as const;
+const KEYS = ['keydown', 'keyup'] as const;
 
-/**
- * Until the key of this press is let go of, or the time for a second click is over, it does nothing more in any window.
- * Obsidian sees a click before we do, and makes the pane under it the active one: `secondClick` is there to set that right.
- */
-export function endPress(app: App, press: MouseEvent, secondClick: () => void): void {
+/** Every window with a note in it, and the one in front. */
+export function windowsOf(app: App): Set<Window> {
   const windows = new Set<Window>([activeWindow]);
   app.workspace.iterateAllLeaves((leaf) => { windows.add(leaf.view.containerEl.win); });
-  const isKey = press.detail === 0;
+  return windows;
+}
+
+/**
+ * Until the key of this press is let go of, and until the time for a second click is over, it does nothing more in any window.
+ * Obsidian sees a click before we do, and makes the pane under it the active one: `secondClick` is there to set that right.
+ */
+export function endPress(app: App, secondClick: () => void = () => {}): void {
+  const windows = windowsOf(app);
   const stop = (e: Event): void => {
     e.preventDefault();
     e.stopImmediatePropagation();
   };
-  const onKey = (e: KeyboardEvent): void => { if (e.repeat) stop(e); else end(); };
+  const onKey = (e: KeyboardEvent): void => {
+    if (e.type === 'keydown' && e.repeat) stop(e);
+    else for (const win of windows) for (const type of KEYS) win.removeEventListener(type, onKey, true);
+  };
   const onClick = (e: MouseEvent): void => {
     if (e.detail < 2) return;
     stop(e);
     secondClick();
   };
-  const clicks = ['mousedown', 'mouseup', 'click', 'dblclick'] as const;
-  const end = (): void => {
-    for (const win of windows) {
-      win.removeEventListener('keydown', onKey, true);
-      win.removeEventListener('keyup', end, true);
-      for (const type of clicks) win.removeEventListener(type, onClick, true);
-    }
-  };
   for (const win of windows) {
-    if (isKey) {
-      win.addEventListener('keydown', onKey, true);
-      win.addEventListener('keyup', end, true);
-    } else {
-      for (const type of clicks) win.addEventListener(type, onClick, true);
-    }
+    for (const type of KEYS) win.addEventListener(type, onKey, true);
+    for (const type of CLICKS) win.addEventListener(type, onClick, true);
   }
-  if (!isKey) window.setTimeout(end, SECOND_CLICK_MS);
+  window.setTimeout(() => {
+    for (const win of windows) for (const type of CLICKS) win.removeEventListener(type, onClick, true);
+  }, SECOND_CLICK_MS);
 }

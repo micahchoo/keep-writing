@@ -31,11 +31,13 @@ export interface LeftAsk {
   file: TFile;
   /** The owner's own words it was asked about, how they begin; empty for one from a bank. */
   about: string;
+  /** It was asked again, and is answered in another note. */
+  again?: true;
 }
 
 /** What one daily note says. */
 export interface DayFacts {
-  asks: (Pick<LeftAsk, 'key' | 'question' | 'sourceRef' | 'about'> & { state: AskState })[];
+  asks: (Pick<LeftAsk, 'key' | 'question' | 'sourceRef' | 'about' | 'again'> & { state: AskState })[];
   /** The questions that this note closes, for its own day and the days before. */
   closes: string[];
 }
@@ -126,7 +128,7 @@ function factsOf(app: App, file: TFile, text: string, { bankFolder }: Folders, c
   };
   const asks = standingAsks(text).flatMap((ask) => {
     const key = keyOf(ask.question, ask.sourceRef);
-    return closing.has(key) ? [] : [{ key, question: ask.question, sourceRef: ask.sourceRef, state: ask.state, about: excerptOf(ask.pasted || cited(ask.sourceRef), EXCERPT) }];
+    return closing.has(key) ? [] : [{ key, question: ask.question, sourceRef: ask.sourceRef, state: ask.state, about: excerptOf(ask.pasted || cited(ask.sourceRef), EXCERPT), ...(ask.again ? { again: ask.again } : {}) }];
   });
   const cache = app.metadataCache.getFileCache(file);
   // "A source is answered when any block carries an `answers` link to it": so for a bank, whose source is one question.

@@ -20,6 +20,7 @@ import { idStays } from './id-stays';
 import { endsKeptAnswer, pickAnswer, sameAnswer } from './asks';
 import type { FindLine, PickedAnswer } from './asks';
 import { Interview, dayStamp, emptyDrawLine, jarsLine } from './interview';
+import type { Again } from './interview';
 import { createModel, fetcher } from './model';
 import type { Model } from './model';
 import { BankInstallModal, offerBankUpdate } from './bank-modals';
@@ -47,6 +48,7 @@ import { formatRef } from './refs';
 import { Refused, refusalLine } from './refusal';
 import { DEFAULT_SETTINGS, KeepWritingSettingTab, keepBanksFresh, keepFoldersFresh, readSettings, settingsToSave } from './settings';
 import { STARTER_BANK } from './starter-bank';
+import { TypedAhead } from './typed-ahead';
 import type { KeepWritingSettings, ReadSettings } from './settings';
 import { isSitting } from './target';
 import { findServers as probeServers } from './endpoint';
@@ -67,6 +69,7 @@ const SEE_THESE = 'See the follow-ups';
 const SHOW_QUESTIONS = 'Show the questions you asked for';
 const LEFT_OPEN = 'Show the questions you left open';
 const READ_AGAIN = 'Read an old text again';
+const ANSWER_AGAIN = 'Answer this question again';
 const STOP_QUESTIONS = 'Stop making questions';
 const LEAVE = 'Leave a place to return to';
 const LEAVE_WORDS = 'Leave a place, in your own words';
@@ -168,6 +171,7 @@ export default class KeepWritingPlugin extends Plugin {
   private said: Notice | null = null;
   private placeNotice!: PlaceNotice;
   private typing = new Typing();
+  private ahead!: TypedAhead;
   /** Words typed for a place and not saved, because the form was closed. Offered when it opens again. */
   private placeDraft = '';
 
@@ -175,8 +179,10 @@ export default class KeepWritingPlugin extends Plugin {
     await this.loadSettings();
     this.register(() => { this.unloaded = true; });
     this.model = this.buildModel();
+    this.ahead = new TypedAhead(this.app);
+    this.register(() => { this.ahead.end(); });
     this.interview = new Interview(this, {
-      placeCursor: (file, find) => placeCursor(this.app, file, find),
+      placeCursor: (file, find) => this.placeCursor(file, find),
       notice: (message) => this.say(message),
       settle: (file) => settle(this.app, file),
       leave: (from, to) => this.leaveNote(from, to),
@@ -188,6 +194,7 @@ export default class KeepWritingPlugin extends Plugin {
       modelOn: () => this.model.available,
       say: (message) => this.say(message),
       run: (job) => this.run(job),
+      into: (job) => this.into(job),
       list: () => this.askingView.open(),
       begun: (request) => this.askingView.begun(request),
       changed: () => this.askingView.changed(),
@@ -260,6 +267,14 @@ export default class KeepWritingPlugin extends Plugin {
     this.addCommand({ id: 'show-questions', name: SHOW_QUESTIONS, icon: 'messages-square', callback: () => this.run(() => this.asking.open()) });
     this.addCommand({ id: 'show-open-questions', name: LEFT_OPEN, icon: 'message-circle-dashed', callback: () => this.openLeftOpen() });
     this.addCommand({ id: 'read-again', name: READ_AGAIN, icon: 'book-open', callback: () => this.openReadAgain() });
+    this.addCommand({
+      id: 'answer-again',
+      name: ANSWER_AGAIN,
+      icon: 'repeat-2',
+      editorCallback: (editor, view) => {
+        if (view instanceof MarkdownView) this.answerAgain(view, editor.getCursor().line);
+      },
+    });
     this.addCommand({ id: 'stop-questions', name: STOP_QUESTIONS, icon: 'circle-stop', callback: () => this.say(this.asking.stopAll()) });
     this.addCommand({
       id: 'leave-place',
@@ -325,6 +340,8 @@ export default class KeepWritingPlugin extends Plugin {
                 : null,
             ),
           );
+          // In today's note the answer is there to go on in.
+          if (!isTodaysNote(this.app, file, this.settings.sittingsFolder, new Date()) && this.interview.hasAnswerAt(picked)) actions.push({ title: ANSWER_AGAIN, icon: 'repeat-2', run: () => this.answerAgain(view, at) });
           actions.push({ title: GRADUATE, icon: 'sprout', run: () => this.run(() => this.graduateThreads()) });
         }
         if (this.asking.requests.list().length) actions.push({ title: SHOW_QUESTIONS, icon: 'messages-square', run: () => this.run(() => this.asking.open()) });
@@ -423,11 +440,11 @@ export default class KeepWritingPlugin extends Plugin {
         return;
       }
       if ('place' in pick) {
-        this.run(() => this.returnTo(pick, sitting));
+        this.into(() => this.returnTo(pick, sitting));
         return;
       }
       const source = pick.source;
-      if (source.kind === 'question') this.run(() => this.interview.accept(sitting, pick));
+      if (source.kind === 'question') this.into(() => this.interview.accept(sitting, pick));
       // The draw chose it, not the owner: an Invitation, aimed at their
       // present. Except the pick-up, which the owner chose at the end of an
       // earlier Sitting — that one is interviewed, and reads in place.
@@ -443,15 +460,11 @@ export default class KeepWritingPlugin extends Plugin {
     const { sittingsFolder, bankFolder } = this.settings;
     this.leftOpen = new LeftOpenModal(this.app, { sittingsFolder, bankFolder }, {
       refuses: (ask) => this.interview.refusesAnswer(ask),
-      answer: (ask, press) => {
-        endPress(this.app, press, () => {
-          const leaf = openView(this.app, ask.file)?.leaf;
-          if (leaf) this.app.workspace.setActiveLeaf(leaf, { focus: true });
-        });
-        this.run(async () => {
+      answer: (ask) => {
+        this.into(async () => {
           await this.showForWriting(ask.file);
-          if (!(await moveCursor(this.app, ask.file, (text) => answerCursor(text, ask)))) this.say(`The question is not in ${ask.file.basename} any more.`);
-        });
+          if (!(await this.moveCursor(ask.file, (text) => answerCursor(text, ask)))) this.say(`The question is not in ${ask.file.basename} any more.`);
+        }, () => ask.file);
       },
       letGo: (ask) => this.inTurn(() => this.interview.letGo(ask)),
       putBack: (ask) => this.inTurn(() => this.interview.putBack(ask)),
@@ -468,21 +481,17 @@ export default class KeepWritingPlugin extends Plugin {
   private openReadAgain(leftAt: LeftAt | null = null): void {
     if (this.unloaded || this.reading?.isShowing) return;
     /** Open the Sitting, then do this in it. When it cannot be done, the page comes back with what was typed. */
-    const writeIn = (text: OldText, asked: string, press: MouseEvent, act: (sitting: TFile) => Promise<boolean> | boolean): void => {
+    const writeIn = (text: OldText, asked: string, act: (sitting: TFile) => Promise<boolean> | boolean, open = () => this.openSitting()): void => {
       let into: TFile | null = null;
-      endPress(this.app, press, () => {
-        const leaf = into && openView(this.app, into)?.leaf;
-        if (leaf) this.app.workspace.setActiveLeaf(leaf, { focus: true });
-      });
-      this.run(async () => {
+      this.into(async () => {
         let done = false;
         try {
-          into = await this.openSitting();
+          into = await open();
           done = await act(into);
         } finally {
           if (!done) this.openReadAgain({ text, asked });
         }
-      });
+      }, () => into);
     };
     this.reading = new ReadAgainModal(this.app, {
       next: async (now) => {
@@ -492,17 +501,24 @@ export default class KeepWritingPlugin extends Plugin {
         return text;
       },
       refuses: (text) => this.interview.refusesText(text),
-      write: (text, asked, press) => writeIn(text, asked, press, async (sitting) => {
+      write: (text, asked) => writeIn(text, asked, async (sitting) => {
         // In reading view there is no cursor to write at.
         await this.showForWriting(sitting);
         return this.interview.writeAbout(sitting, text, asked);
       }),
       // They pointed at this one: they read it, and stayed with it.
-      model: this.model.available ? (text, press) => writeIn(text, '', press, (sitting) => {
+      model: this.model.available ? (text) => writeIn(text, '', (sitting) => {
         this.asking.paragraph(sitting, text.paragraph, 'pointed');
         return true;
       }) : null,
-      open: (text) => this.run(() => this.openAt(text.paragraph.file.path, text.paragraph.line)),
+      open: (text) => this.into(() => this.openAt(text.paragraph.file.path, text.paragraph.line)),
+      again: (text) => {
+        let again: Again | null = null;
+        writeIn(text, '', async (sitting) => again !== null && this.askAgain(sitting, again), async () => {
+          again = await this.interview.againFromText(text);
+          return this.openToday();
+        });
+      },
       draw: () => this.run(() => this.drawQuestion()),
     }, leftAt);
     this.reading.open();
@@ -515,8 +531,8 @@ export default class KeepWritingPlugin extends Plugin {
     const skipped = skippedLines(this.app, this.settings.bankFolder);
     if (skipped) new Notice(`${skipped} bank line${skipped === 1 ? ' has' : 's have'} no id and cannot be found. Run "${DOCTOR}".`);
     new AskOwnModal(this.app, shelf, `${this.settings.bankFolder}/${CUSTOM_BANK}`, (pick) => {
-      if (pick.kind === 'shelf') this.run(() => this.interview.askShelved(sitting, pick.question));
-      else this.run(() => this.interview.askOwn(sitting, pick.words));
+      if (pick.kind === 'shelf') this.into(() => this.interview.askShelved(sitting, pick.question));
+      else this.into(() => this.interview.askOwn(sitting, pick.words));
     }).open();
   }
 
@@ -530,14 +546,52 @@ export default class KeepWritingPlugin extends Plugin {
     new Notice(doctorLine(report));
     if (report.needs.length === 0) return;
     const rows: Choice<Finding>[] = report.needs.map((n) => ({ value: n, title: n.why, note: [n.path, n.text].filter(Boolean).join(' · ') }));
-    choose(this.app, rows, 'What the question banks need from you', (finding) => this.run(() => this.openAt(finding.path, finding.line)));
+    choose(this.app, rows, 'What the question banks need from you', (finding) => this.into(() => this.openAt(finding.path, finding.line)));
   }
 
   private async openAt(path: string, line: number): Promise<void> {
     const file = this.app.vault.getFileByPath(path);
     if (!file) return;
     await this.app.workspace.getLeaf(false).openFile(file);
-    await placeCursor(this.app, file, () => line);
+    await this.placeCursor(file, () => line);
+  }
+
+  // -------------------------------------------------------------------------
+  // Answering a question again
+
+  /**
+   * The question of the answer the cursor is in, asked again in today's note. The note and the line are read at the press: a
+   * moment later today's note is in front.
+   */
+  private answerAgain(view: MarkdownView, line: number): void {
+    const file = view.file;
+    if (!file) return;
+    const picked = { file, line, document: view.editor.getValue() };
+    this.into(() => this.inTurn(async () => {
+      const again = await this.interview.againFrom(picked);
+      if (!this.unloaded) await this.askAgain(await this.openToday(), again);
+    }));
+  }
+
+  private async askAgain(sitting: TFile, again: Again): Promise<boolean> {
+    await this.showForWriting(sitting);
+    const here = await this.interview.answerAgain(sitting, again);
+    if (here) {
+      await this.moveCursor(sitting, (text) => answerCursor(text, here));
+      this.say(`This question is in ${sitting.basename} already. The cursor is there.`);
+    } else this.say('What you wrote before is folded in the question. The old note was not changed.');
+    return true;
+  }
+
+  /** Today's Sitting, whatever is in front: an answer of last year stands in a Sitting too, and that one is not to be written in. */
+  private async openToday(): Promise<TFile> {
+    const { sittingsFolder } = this.settings;
+    const active = this.app.workspace.getActiveFile();
+    if (isSitting(active, sittingsFolder) && isTodaysNote(this.app, active, sittingsFolder, new Date())) return active;
+    if (!sharesDailyFolder(dailyNotesOf(this.app), sittingsFolder)) return this.interview.sitting(null);
+    const today = await this.openDailyNote();
+    if (isSitting(today, sittingsFolder) && today.path !== active?.path) return today;
+    throw new Refused('Obsidian did not open today’s daily note. Open it, then try again.');
   }
 
   /**
@@ -674,7 +728,7 @@ export default class KeepWritingPlugin extends Plugin {
 
   private placeActions(found: Found, sitting: TFile | null) {
     return {
-      go: () => this.run(() => this.returnTo(found, sitting)),
+      go: () => this.into(() => this.returnTo(found, sitting)),
       drop: () => this.run(async () => {
         const now = await this.stillWaiting(found, sitting);
         if (now) await this.interview.drop(now);
@@ -696,7 +750,7 @@ export default class KeepWritingPlugin extends Plugin {
     const { place, file } = now;
     await this.interview.take(now);
     await this.showForWriting(file);
-    await moveCursor(this.app, file, (text) => cursorAt(text, now.there ? place : NOWHERE));
+    await this.moveCursor(file, (text) => cursorAt(text, now.there ? place : NOWHERE));
     // The offer that held their words has closed, and they are what to write from.
     if (place.words || !now.there) new Notice(`You left: “${now.says}”`, WORDS_MS);
   }
@@ -859,7 +913,7 @@ export default class KeepWritingPlugin extends Plugin {
       // Someone writing in the daily note keeps their cursor.
       if (!wasInPiece) return;
       await this.showForWriting(graduate.daily);
-      await moveCursor(this.app, graduate.daily, (text) => cursorAt(text, done.first) ?? cursorAt(text, NOWHERE));
+      await this.moveCursor(graduate.daily, (text) => cursorAt(text, done.first) ?? cursorAt(text, NOWHERE));
     } finally {
       this.takingBack = false;
     }
@@ -936,6 +990,32 @@ export default class KeepWritingPlugin extends Plugin {
     void job().catch(error => {
       if (this.unloaded) return;
       new Notice(error instanceof Error ? error.message : String(error));
+    });
+  }
+
+  /**
+   * A press that leads into a note. What is typed until its cursor is there waits, and is typed there. The second click of a
+   * double click would make the pane under it the active one; `file` says which one to go back to.
+   */
+  private into(job: () => Promise<unknown>, file: () => TFile | null = () => null): void {
+    if (this.unloaded) return;
+    endPress(this.app, () => {
+      const to = file();
+      const leaf = to && openView(this.app, to)?.leaf;
+      if (leaf) this.app.workspace.setActiveLeaf(leaf, { focus: true });
+    });
+    this.ahead.begin();
+    this.run(() => job().finally(() => { this.ahead.end(); }));
+  }
+
+  private moveCursor(file: TFile, find: (text: string) => Cursor | null): Promise<boolean> {
+    return moveCursor(this.app, file, find, (view) => { this.ahead.give(view.editor, view.containerEl); });
+  }
+
+  private placeCursor(file: TFile, find: FindLine): Promise<boolean> {
+    return this.moveCursor(file, (text) => {
+      const line = find(text);
+      return line === null ? null : { line, ch: 0 };
     });
   }
 
@@ -1021,7 +1101,7 @@ export default class KeepWritingPlugin extends Plugin {
 /** Pure: one drawn source as a row — what it says, and where it comes from. */
 /** The Draw's fourth row (CONTEXT.md — Ask my own). Not a draw: the Bank jar picked by hand. */
 const OWN = Symbol('ask my own');
-const OWN_ROW: Choice<typeof OWN> = { value: OWN, title: 'Ask my own…', note: 'search every bank, or write a new question', sticky: true };
+const OWN_ROW: Choice<typeof OWN> = { value: OWN, title: 'Ask my own…', note: 'search every bank, also for what you answered before, or write a new question', sticky: true };
 
 /** Then what the owner wrote, to be read and not answered. */
 const READ = Symbol('read again');
@@ -1073,7 +1153,7 @@ const CATCH_UP_MS = 1500;
  * question's own line, and what was typed broke the callout. False when the
  * owner is looking at something else, so the caller can say where it went.
  */
-async function moveCursor(app: App, file: TFile, find: (text: string) => Cursor | null): Promise<boolean> {
+async function moveCursor(app: App, file: TFile, find: (text: string) => Cursor | null, placed: (view: MarkdownView) => void): Promise<boolean> {
   const until = Date.now() + CATCH_UP_MS;
   for (;;) {
     const view = app.workspace.getActiveViewOfType(MarkdownView);
@@ -1086,6 +1166,7 @@ async function moveCursor(app: App, file: TFile, find: (text: string) => Cursor 
       view.editor.setCursor(at);
       view.editor.scrollIntoView({ from: at, to: at }, true);
       view.editor.focus();
+      placed(view);
       await keepFocus(view);
       return true;
     }
@@ -1110,13 +1191,6 @@ async function keepFocus(view: MarkdownView): Promise<void> {
     await new Promise((resolve) => { window.setTimeout(resolve, FOCUS_MS); });
     if (ownerDocument.activeElement === ownerDocument.body) view.contentEl.querySelector<HTMLElement>('.cm-content')?.focus();
   }
-}
-
-function placeCursor(app: App, file: TFile, find: FindLine): Promise<boolean> {
-  return moveCursor(app, file, (text) => {
-    const line = find(text);
-    return line === null ? null : { line, ch: 0 };
-  });
 }
 
 /** A place with no paragraph, or whose paragraph is gone: the end of the note. */

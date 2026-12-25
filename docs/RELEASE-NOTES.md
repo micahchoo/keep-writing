@@ -1,3 +1,28 @@
+# 0.15.0
+
+- **Answer this question again** is a new command. Put the cursor in an old answer and run it: the same question goes into today's note, and what you wrote before is folded in it. The fold is closed, so you can write first and look later. Until now an answered question was done, and to answer it again you had to find and copy your old words by hand.
+- Both answers stay. The old note is not changed, and the link in the fold leads to it. The fold is plain Markdown and also works without this plugin. With a third answer, both earlier ones are there.
+- **Ask my own…**: a question that you answered now brings that answer with it, also when it left the daily note with a piece.
+- **Read an old text again**: when the text answered a question, **Where is it from?** now shows **Answer that question again**.
+- When a follow-up is made for the new answer, the old one is not sent.
+- What you type directly after you choose a question now stands under that question. Until now, letters typed in the first moment went to the top of the note. This was so for a drawn question, **Ask my own…**, a question that you left open, **Write about it**, and a question that the model made.
+- When you hold the Enter key to choose a drawn question, no empty lines are added to the note.
+- The Tab key stays in the list of open questions and on the page with an old text. Until now it went to the note behind.
+- The draw now offers paragraphs in Chinese, Japanese, Thai, Lao, Khmer and Burmese. Until now it counted words by their spaces, and took such a paragraph for one word.
+- **Read an old text again** no longer shows clippings (a web address in `source`, or the tag `clippings`) or folders that you excluded in Obsidian.
+- `10 m ^2` at the end of a line inside a paragraph is quoted whole. At the end of the paragraph, `^2` is still left out, because Obsidian reads it as a block id there. Until now `^2` was taken for a block id and left out.
+- A paragraph with its block id alone below an empty line can now be asked about. Until now the plugin said that the paragraph had changed.
+
+Known limits:
+
+- An old answer that you never finished has no link to its question. It comes along only when you start from it.
+- When you change the old answer later, its copy in the fold does not change.
+- Links in the fold are copied as they are. When your old note is in another folder, a link that begins with `../` or `./` can lead to another place. The old note itself is not changed.
+- When a sync writes the daily note in the moment in which you press **Finish**, a line from that sync can be lost. In a test that writes within 0.16 seconds of the press, this was 2 of 60 when all was saved, and 8 of 60 when you had just typed.
+- Letters that a keyboard puts together, as for Chinese or on many phones, are not held back in the first moment. They can still go to the top of the note.
+
+Tested in phone emulation. Not tested with a real phone or with a real screen reader.
+
 # 0.14.0
 
 - **Read an old text again** is a new command. It shows you one of your own texts, three weeks old or older, without its name, its date, its links and the question it answered. Without these you can read it as if somebody else had written it. Until now, old writing came back only as a row in the draw, with its name and date beside it, and only to be answered.

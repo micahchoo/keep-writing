@@ -9,8 +9,9 @@
 
 import type { App, TFile } from 'obsidian';
 import { askAt, parseAsks } from './asks';
+import { withoutIds } from './blocks';
 import { namedDayIn, isCopyName, isTemplate } from './daily';
-import { MIN_PROSE_WORDS, headingAbove, isFurniture, proseOf } from './furniture';
+import { MIN_PROSE_WORDS, headingAbove, isFurniture, wordsIn } from './furniture';
 import { answeredInVault } from './links';
 import { openView } from './note-write';
 import { fileFacts, inFolders, isDrawn, paragraphOf } from './paragraphs';
@@ -58,12 +59,11 @@ const HELD = 0xe000;
 
 /** Pure: the words of a stretch of Markdown as a reader sees them on paper, a paragraph each. */
 export function pageOf(markdown: string): string[] {
-  const words = markdown.replace(/\r/g, '')
+  const words = withoutIds(markdown)
     .replace(/\\([!-/:-@[-`{-~])/g, (_, sign: string) => String.fromCharCode(HELD + sign.charCodeAt(0)))
     // Before the cut into paragraphs: a comment can go on over an empty line.
     .replace(/%%[\s\S]*?%%|<!--[\s\S]*?-->/g, '');
   return words.split(/\n[ \t]*\n/).map((block) => block
-    .replace(/[ \t]\^[A-Za-z0-9-]+[ \t]*$/gm, '')
     .replace(/!\[\[[^\]]*\]\]|!\[[^\]]*\]\([^)]*\)|\[\^[^\]]+\]/g, '')
     .replace(/\[\[([^\]|]+)(?:\|([^\]]*))?\]\]/g, (_, path: string, name?: string) => name ?? path.replace(/#\^.*$/, '').split(/[/#]/).at(-1) ?? '')
     .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
@@ -80,28 +80,8 @@ export function pageOf(markdown: string): string[] {
     .trim()).filter(Boolean);
 }
 
-/** Letters of scripts that put no space between words, and how many of them make a word, roughly. */
-const UNSPACED: [RegExp, number][] = [
-  [/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}ー]/gu, 2],
-  [/[\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/gu, 5],
-];
-
-/** The words of a text. Counted by its spaces alone, a page of Chinese was one word, and never came. */
-function wordsIn(text: string): number {
-  let rest = proseOf(text);
-  let words = 0;
-  for (const [letters, each] of UNSPACED) {
-    words += (rest.match(letters)?.length ?? 0) / each;
-    rest = rest.replace(letters, ' ');
-  }
-  return words + rest.split(' ').filter((word) => /[\p{L}\p{N}]/u.test(word)).length;
-}
-
-/** The words of a stretch as a question quotes them: as they are in the note, less the block ids. */
-const quoted = (text: string): string => text.replace(/\r/g, '').replace(/[ \t]+\^[A-Za-z0-9-]+[ \t]*$/gm, '').trimEnd();
-
 /** Pure: whether a note still has all the words of a text. */
-export const holdsPassage = (text: string, passage: string): boolean => quoted(text).includes(passage);
+export const holdsPassage = (text: string, passage: string): boolean => withoutIds(text).includes(passage);
 
 /** The texts in one note. They are the same each time: a stretch of paragraphs that nothing else stands between, cut into pages. */
 function textsIn(app: App, file: TFile, text: string, { sittingsFolder }: Shelves): { paragraph: Paragraph; words: number }[] {
@@ -117,7 +97,7 @@ function textsIn(app: App, file: TFile, text: string, { sittingsFolder }: Shelve
     if (from >= 0) {
       const first = stripBlockDecoration(lines.slice(from, firstEnd + 1).join('\n'));
       const paragraph = paragraphOf(file, facts, { id: id || virtualId(first), line: from, text: first });
-      out.push({ paragraph: { ...paragraph, passage: quoted(lines.slice(from, to + 1).join('\n')) }, words });
+      out.push({ paragraph: { ...paragraph, passage: withoutIds(lines.slice(from, to + 1).join('\n')) }, words });
     }
     from = -1;
     words = 0;
@@ -143,6 +123,20 @@ function textsIn(app: App, file: TFile, text: string, { sittingsFolder }: Shelve
   }
   end();
   return out;
+}
+
+/**
+ * Whether the note says that somebody else wrote it, or its owner wants it out of the way: a web clipper writes the address
+ * of the page in `source`, and gives the tag `clippings`; Obsidian has a list of files that are left out of its search.
+ */
+function isNotOwn(app: App, file: TFile): boolean {
+  // Not in the published typings; asked for in case it goes.
+  const { isUserIgnored } = app.metadataCache as { isUserIgnored?: (path: string) => boolean };
+  if (isUserIgnored?.call(app.metadataCache, file.path)) return true;
+  const cache = app.metadataCache.getFileCache(file);
+  const { source, tags } = cache?.frontmatter ?? {};
+  const has = (value: unknown, what: RegExp): boolean => (Array.isArray(value) ? value : [value]).some((v) => typeof v === 'string' && what.test(v.trim()));
+  return has(source, /^(?:\[[^\]]*\]\()?<?https?:\/\//i) || has(tags, /(?:^|[\s,#])clippings?(?:$|[\s,/])/i) || !!cache?.tags?.some((t) => /^#clippings?(?:$|\/)/i.test(t.tag));
 }
 
 type Age = 'old' | 'new' | 'unknown';
@@ -205,7 +199,7 @@ async function look(app: App, shelves: Shelves, seen: ReadonlySet<string>, rando
     const end = files.pop();
     if (!file || !end) break;
     if (at < files.length) files[at] = end;
-    if (!isDrawn(app, file) || isTemplate(app, file.path) || isCopyName(file.basename) || openView(app, file)) continue;
+    if (!isDrawn(app, file) || isTemplate(app, file.path) || isCopyName(file.basename) || isNotOwn(app, file) || openView(app, file)) continue;
     const { age, day } = ageOf(app, file, now, isSitting(file, sittingsFolder) ? dayOfSitting : null);
     if (age === 'new') continue;
     if (age === 'unknown') {

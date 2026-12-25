@@ -76,7 +76,7 @@ Use a different filename and ID prefix for each bank. Keep IDs stable after you 
 
 ## Ask your own question
 
-**Draw a question** always ends with **Ask my own…**, even when the draw finds nothing. It searches every question in every bank, including paused banks and questions you have answered. Answered ones come last, with the note that answered them, because asking again is a fair thing to want. Pick one and it lands like any drawn question.
+**Draw a question** always ends with **Ask my own…**, even when the draw finds nothing. It searches every question in every bank, including paused banks and questions you have answered. Answered ones come last, with the note that answered them, because asking again is a fair thing to want. Pick one and it lands like any drawn question, with [what you wrote before](#answer-a-question-again) folded in it.
 
 When nothing fits, the last row is **New question**. Your words go, as you typed them, on one line at the end of `Bank/Custom.md`, and are asked at once. The note is made the first time.
 
@@ -202,7 +202,7 @@ What you can do with it:
 
 - **Write about it.** First type what you would ask the person who wrote it, or leave the field empty. The question goes into today's note, or into the daily note that you are in, with the text quoted under it, and the cursor is below. When the field is empty, the question is “what do you want to say to the person who wrote this?”.
 - **Another text** shows another one. **The one before** goes back.
-- **Where is it from?** shows the note, its day and the question. **Open the note** opens it.
+- **Where is it from?** shows the note, its day and the question. **Open the note** opens it. When the text answered a question, **Answer that question again** [asks it in today's note](#answer-a-question-again).
 - **Let the model ask** is there only when **Generate questions with AI** is on. It sends the words that are on the page to the server in your settings, with [the AI's instructions](#change-how-it-asks). What the page leaves out is not sent: name, day, link addresses, comments, and the question that the text answered. The questions come as with [a follow-up](#write-on-while-the-model-works). Nothing is sent before you press it.
 - **Escape** closes the page. Nothing was written, and the old note is as it was.
 
@@ -212,9 +212,48 @@ Which text comes is chance. These are the rules:
 - Each note has the same chance, a long one and a short one. From a long note comes one part, up to some 200 words, cut between paragraphs. A paragraph is never cut, so one that is longer comes whole.
 - A note that is open does not come. A note that you opened lately, a very short text, and a note without a known day come only when there is nothing else.
 - A note that a sync or a copy made new, and that says no day, counts as new until its file is three weeks old. When there is nothing else, it can come from the next day on.
+- What somebody else wrote does not come: a note with a web address in the property `source`, or with the tag `clippings`, as the web clippers write them. A folder that you excluded in Obsidian's settings, under **Files and links**, does not come either.
 - A text that you answered a question about does not come again. Templates, notes with `status: page` and the copies of a sync do not come.
 
 No text is due, and there is no count and no reminder. The plugin does not store what you read. Until you close Obsidian it remembers which texts it showed, so that the same one does not come twice before the others.
+
+## Answer a question again
+
+You answered a question last year. Today you would answer it otherwise. **Answer this question again** asks it once more in today's note. Your old answer goes with it, folded, and both answers stay.
+
+There are three ways to start:
+
+- Put the cursor in the old answer, or on its question, in the old daily note. Run **Answer this question again**, from the palette or from the right-click menu.
+- **Draw a question**, choose **Ask my own…**, and pick a question that you answered. This also finds an answer that left with a piece.
+- On the page of [Read an old text again](#read-an-old-text-again), press **Where is it from?** and then **Answer that question again**.
+
+This is what is written in today's note:
+
+```markdown
+> [!ask] which chair is nearest?
+> from [[Bank/lab#^b1]]
+>
+> > [!quote]- What you wrote in [[Sittings/2025-03-01#^aaa111|2025-03-01]]
+> > The green chair by the stove.
+> >
+> > It has one short leg.
+
+▏
+```
+
+The part with **What you wrote in** is a fold of Obsidian's own. It is closed, so you can write first and look later. Press its arrow to open it, or its link to go to the old note. It works without this plugin too.
+
+- **The old note is not changed.** Its words are copied. When you change the old answer later, the copy stays as it was on the day you asked again. The old note shows the new one in its backlinks.
+- **A third answer** carries both earlier ones, the oldest first, each in its own fold. With more than three, three come with their words: the latest ones, or the answer that you started from and the latest two. The others are links in one more fold, ten at most, and it says how many older ones there are.
+- **A question about your own words** brings those words too, so that you know what it asks about.
+- **Asked twice on one day**, it is there once: the cursor goes to it.
+- **Finish for now** keeps the new answer as any other.
+- **Mark this answer done, and follow up** sends the question and your new answer. The old one is not sent.
+- **When you graduate the new answer**, the piece gets the new answer only. The fold goes out of the daily note with the question, and comes back when you take the graduation back. When you graduate the old answer, the link in the fold follows it.
+- **The questions you left open** show it until you write something. The row says that you answered it before, and does not show the old words.
+- **The draw** does not bring an answered question back by itself.
+
+An answer that you never finished has no link to its question. It comes along only when you start from it.
 
 ## The three model jobs
 
@@ -304,7 +343,7 @@ The plugin never writes a sentence into your notes that you did not type. Its en
 
 1. **Its own frontmatter properties**: `answers`, `return-to`, `graduated`, `graduated-asks`, and `shipped` in a bank. Every other property, comment and quote mark stays as you typed it. If the properties at the top of the note cannot be read, nothing is written and the message says so.
 2. **A block id** appended to your answer (` ^a1b2c3`), in your daily note when you finish an answer, or in the piece when you graduate. No existing character changes.
-3. **A `> [!ask]` callout**, at the end of the `## Asked` section, with the text it asks about quoted under it. What you typed as your question to an old text stands in it as you typed it.
+3. **A `> [!ask]` callout**, at the end of the `## Asked` section, with the text it asks about, and what you answered before, quoted under it. What you typed as your question to an old text stands in it as you typed it.
 4. **Your own question**, as you typed it, at the end of `Bank/Custom.md` — only when you choose **New question**.
 5. **A block id on a bank line** — only when you run **Check and repair the question banks**, and never in `Bank/Custom.md`.
 

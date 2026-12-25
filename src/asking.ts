@@ -30,6 +30,8 @@ export interface AskingHost {
   modelOn(): boolean;
   say(message: string): void;
   run(job: () => Promise<unknown>): void;
+  /** The same for a press that leads into a note, where what is typed meanwhile has to go. */
+  into(job: () => Promise<unknown>): void;
   /** Show what is under way or waiting, one row for each. */
   list(): void;
   /** A request was made: say so, with a way to stop it. */
@@ -110,7 +112,7 @@ export class Asking {
     if (!this.host.modelOn()) {
       // Nothing is waited for, so the list belongs to the press.
       choose(this.host.app, [{ value: REVISIT_FALLBACK, title: REVISIT_FALLBACK }], paragraph.title, (question) =>
-        this.host.run(() => this.interview.acceptFrom(sitting, paragraph, { question }, place)));
+        this.host.into(() => this.interview.acceptFrom(sitting, paragraph, { question }, place)));
       return;
     }
     this.host.begun(this.requests.add(subject, async (signal) => {
@@ -201,7 +203,7 @@ export class Asking {
     const list = choose(this.host.app, rows, 'Pick a question', (value) => {
       if (value === LET_GO) this.requests.drop(request);
       else if (value === DIFFERENT) this.host.run(async () => this.retry(request));
-      else this.host.run(() => this.take(request, value));
+      else this.host.into(() => this.take(request, value));
     }, { head, foot: UNTIL });
     this.showing = { list, questions };
   }

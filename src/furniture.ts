@@ -65,6 +65,23 @@ export function proseOf(text: string): string {
     .trim();
 }
 
+/** Letters of scripts that put no space between words, and how many of them make a word, roughly. */
+const UNSPACED: [RegExp, number][] = [
+  [/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}ー]/gu, 2],
+  [/[\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/gu, 5],
+];
+
+/** The words of a text. Counted by its spaces alone, a page of Chinese was one word, and never came. */
+export function wordsIn(text: string): number {
+  let rest = proseOf(text);
+  let words = 0;
+  for (const [letters, each] of UNSPACED) {
+    words += (rest.match(letters)?.length ?? 0) / each;
+    rest = rest.replace(letters, ' ');
+  }
+  return words + rest.split(' ').filter((word) => /[\p{L}\p{N}]/u.test(word)).length;
+}
+
 /**
  * Pure: may the DRAW put this block in front of the owner? Not furniture, and
  * over the word floor.
@@ -78,7 +95,7 @@ export function proseOf(text: string): string {
  * field label, 39 only the bibliography heading.
  */
 export function readsAsParagraph(text: string, heading = ''): boolean {
-  return !isFurniture(text, heading) && proseOf(text).split(' ').length >= MIN_PROSE_WORDS;
+  return !isFurniture(text, heading) && wordsIn(text) >= MIN_PROSE_WORDS;
 }
 
 /** Pure: the same without the floor. */

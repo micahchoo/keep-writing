@@ -15,10 +15,12 @@ export interface ReadAgainActs {
   /** Why nobody can write about this text now, or null. Asked while the page still stands. */
   refuses(text: OldText): Promise<string | null>;
   /** Write about it, under the question that was typed, or a fixed one. The page is closed by then. */
-  write(text: OldText, asked: string, press: MouseEvent): void;
+  write(text: OldText, asked: string): void;
   /** Let the model make questions about it. Null when the model is off. */
-  model: ((text: OldText, press: MouseEvent) => void) | null;
+  model: ((text: OldText) => void) | null;
   open(text: OldText): void;
+  /** Answer the question again that this text is an answer to. The page is closed by then. */
+  again(text: OldText): void;
   draw(): void;
 }
 
@@ -71,7 +73,7 @@ export class ReadAgainModal extends Modal {
     this.form.createEl('label', { text: 'What would you ask the person who wrote this?', attr: { for: id } });
     this.asked = this.form.createEl('input', { type: 'text', cls: 'kw-read-ask', placeholder: 'You can leave this empty', attr: { id, enterkeyhint: 'go' } });
     const actions = this.form.createDiv({ cls: 'kw-place-actions' });
-    const write = this.button(actions, 'Write about it', (e) => { void this.leave((text) => { this.acts.write(text, this.asked.value, e); }); });
+    const write = this.button(actions, 'Write about it', () => { void this.leave((text) => { this.acts.write(text, this.asked.value); }); });
     write.addClass('mod-cta');
     this.asked.addEventListener('keydown', (e) => {
       if (e.key !== 'Enter' || e.isComposing) return;
@@ -79,7 +81,7 @@ export class ReadAgainModal extends Modal {
       if (!e.repeat) write.click();
     });
     const { model } = this.acts;
-    if (model) this.button(actions, 'Let the model ask', (e) => { void this.leave((text) => { model(text, e); }); });
+    if (model) this.button(actions, 'Let the model ask', () => { void this.leave((text) => { model(text); }); });
     this.button(actions, 'Another text', () => { void this.another(); });
     this.where = this.button(actions, 'Where is it from?', () => { this.say(); });
     // What comes and goes stands last, so that nothing else moves.
@@ -111,9 +113,9 @@ export class ReadAgainModal extends Modal {
   }
 
   /** A button. The second click of a double click is no press. */
-  private button(to: HTMLElement, text: string, press: (e: MouseEvent) => void): HTMLButtonElement {
+  private button(to: HTMLElement, text: string, press: () => void): HTMLButtonElement {
     const el = to.createEl('button', { text, attr: { type: 'button' } });
-    el.addEventListener('click', (e) => { if (e.detail < 2 && !this.isBusy && !this.isClosed && !this.isEarly()) press(e); });
+    el.addEventListener('click', (e) => { if (e.detail < 2 && !this.isBusy && !this.isClosed && !this.isEarly()) press(); });
     return el;
   }
 
@@ -181,6 +183,7 @@ export class ReadAgainModal extends Modal {
       this.close();
       this.acts.open(text);
     });
+    if (text.question) this.button(this.from, 'Answer that question again', () => { void this.leave((now) => { this.acts.again(now); }); });
     this.from.scrollIntoView({ block: 'nearest' });
   }
 

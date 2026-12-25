@@ -24,7 +24,7 @@ const TOLD_MS = 6000;
 
 export interface LeftOpenActs {
   /** Go to where the answer is written. The list is closed by then. */
-  answer(ask: LeftAsk, press: MouseEvent): void;
+  answer(ask: LeftAsk): void;
   /** Why this question cannot be answered now, or null. Asked while the list still stands. */
   refuses(ask: LeftAsk): Promise<string | null>;
   letGo(ask: LeftAsk): Promise<void>;
@@ -251,7 +251,7 @@ export class LeftOpenModal extends Modal {
     const { ask, is, question, note, act } = row;
     const isOpen = is === 'open';
     if (!isOpen) question.style.minHeight = `${question.offsetHeight}px`;
-    note.setText(isOpen ? [this.nameOf(ask.file), ask.about && `on “${ask.about}”`].filter(Boolean).join(' · ') : `${BECAME[is]} · ${this.nameOf(ask.file)}`);
+    note.setText(isOpen ? [this.nameOf(ask.file), ask.about && `on “${ask.about}”`, ask.again && 'you answered it before'].filter(Boolean).join(' · ') : `${BECAME[is]} · ${this.nameOf(ask.file)}`);
     question.toggleClass('kw-left-over', !isOpen);
     question.setAttr('aria-disabled', String(!isOpen));
     const canAct = isOpen || is === 'let go';
@@ -299,7 +299,7 @@ export class LeftOpenModal extends Modal {
       return;
     }
     this.close();
-    this.acts.answer(row.ask, press);
+    this.acts.answer(row.ask);
   }
 
   private async letGo(row: Row, press: MouseEvent): Promise<void> {

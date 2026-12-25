@@ -40,6 +40,19 @@ export type FindAnswer = (content: string) => number | null;
 /** A line that ends the paragraph above it without a blank line between. */
 export const STARTS_A_BLOCK = /^\s*(?:[-*+]\s|\d+[.)]\s|>|#{1,6}\s|```|~~~|\*\*\*|___|\$\$|<[a-z!/?]|%%|\|)/i;
 
+/** Behind the last word of a block, or on a line of its own below one. `10 m ^2` in the middle of a paragraph is no id. */
+const ID_OF_A_BLOCK = new RegExp(`(?:^|\\s+)\\^[A-Za-z0-9-]+[ \\t]*(?=$|\\n[ \\t]*(?:\\n|$)|\\n${STARTS_A_BLOCK.source.slice(1)})`, 'gi');
+
+/** Pure: a stretch of a note as it is quoted: the words as they are, less the block ids. */
+export const withoutIds = (text: string): string => text.replace(/\r/g, '').replace(ID_OF_A_BLOCK, '').trimEnd();
+
+/** The id that stands alone below a paragraph. Obsidian takes it for the paragraph's, and says that the paragraph ends above it. */
+function idBelow(lines: string[], end: number): string | undefined {
+  let at = end + 1;
+  while (at < lines.length && !lines[at]?.trim()) at++;
+  return /^\^([A-Za-z0-9-]+)\s*$/.exec(lines[at] ?? '')?.[1];
+}
+
 /**
  * Find the block a source names — by its id, or by its unique words — and check it has not changed.
  * An ANSWER is found by `find`, from the Ask it is under, so its words may be anywhere else too: a
@@ -89,7 +102,7 @@ async function locate(app: App, source: Source, find?: FindAnswer): Promise<Loca
     const isFreeBelow = !lines[below]?.trim() || (STARTS_A_BLOCK.test(lines[below] ?? '') && sections?.some((s) => s.position.start.line === below));
     if (!isFreeAbove || !isFreeBelow) throw changed();
   }
-  const present = /\s\^([A-Za-z0-9-]+)\s*$/.exec(raw)?.[1];
+  const present = /\s\^([A-Za-z0-9-]+)\s*$/.exec(raw)?.[1] ?? (!find && para.id && idBelow(lines, para.end) === para.id ? para.id : undefined);
   if (source.ref.blockId && present !== source.ref.blockId) throw changed();
   return present ? { content, lines, cache, para, raw, present } : { content, lines, cache, para, raw };
 }
