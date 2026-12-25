@@ -10,7 +10,8 @@
 // by the core plugin's own command (main.ts#openSitting), so its date format
 // and template are the owner's and nothing here formats a date.
 
-import type { App } from 'obsidian';
+import { moment } from 'obsidian';
+import type { App, TFile } from 'obsidian';
 
 export interface DailyNotes {
   /** Without slashes; '' is the vault's top level. */
@@ -64,4 +65,66 @@ export function dailyAdvice(daily: DailyNotes | null, sittingsFolder: string): D
 /** Does the core plugin write today's note into the Sittings folder? Then it makes it. */
 export function sharesDailyFolder(daily: DailyNotes | null, sittingsFolder: string): boolean {
   return !!daily && !!daily.folder && daily.folder === sittingsFolder;
+}
+
+/** What a sync tool puts behind the name of a second version: Syncthing; Dropbox, Nextcloud and Obsidian Sync. */
+const CONFLICT = /\.sync-conflict-\d{8}-\d{6}(?:-\w+)?$|\s*\([^()]*conflict[^()]*\)$/i;
+/** And a program that makes "2026-03-01 2" or "2026-03-01 (1)" of it. */
+const NUMBERED = /\s+(?:\d{1,2}|\(\d{1,2}\))$/;
+const ISO = /\d{4}-\d{2}-\d{2}/;
+
+/** Whether a sync tool, or a copy, made this name from another. */
+export const isCopyName = (basename: string): boolean => CONFLICT.test(basename) || (ISO.test(basename) && NUMBERED.test(basename));
+
+/** Obsidian hands moment on without its types where the package is not installed beside it. This is the one thing asked of it. */
+type Parse = (text: string, format: string, strict: true) => { isValid(): boolean; format(as: string): string };
+
+/**
+ * Which day a daily note is, as 2026-03-01: by its name, in the form that Obsidian's Daily notes plugin is set to or
+ * in that one, or else the day the file was made. A conflict copy is of the day its first version is.
+ */
+export function dayOfNote(file: TFile, folder: string, format: string): string {
+  const path = file.path.slice(folder.length + 1).replace(/\.md$/, '').replace(CONFLICT, '');
+  const name = path.slice(path.lastIndexOf('/') + 1);
+  // The form that is set comes first: in YYYY-DD-MM, "2026-05-01" is a day in January.
+  if (format !== DAY_FORMAT) {
+    for (const said of new Set([path, name, path.replace(NUMBERED, ''), name.replace(NUMBERED, '')])) {
+      const day = (moment as unknown as Parse)(said, format, true);
+      if (day.isValid()) return day.format(DAY_FORMAT);
+    }
+  }
+  const iso = ISO.exec(name)?.[0];
+  if (iso) return iso;
+  return (moment as unknown as (ms: number) => { format(as: string): string })(file.stat.ctime).format(DAY_FORMAT);
+}
+
+/** The same, with the form of the names that is set for this folder. */
+export function dayIn(app: App, folder: string): (file: TFile) => string {
+  const daily = dailyNotesOf(app);
+  const format = daily?.folder === folder ? daily.format : DAY_FORMAT;
+  return (file) => dayOfNote(file, folder, format);
+}
+
+/**
+ * Whether a daily note that has just come into the vault is a new day. A sync brings notes too, and Obsidian does not
+ * say which it was: until 0.13.0 each old day that came to a new device got a question that nobody had been asked.
+ * The name that the Daily notes plugin gives today is always new: "2026-03-01 9" can be a copy or a form with the
+ * week in it, and a note for a week or a month is read as its first day.
+ */
+export const isNewDay = (app: App, file: TFile, folder: string, today: string, now = Date.now()): boolean =>
+  !isTemplate(app, file.path) && (isNamedNow(app, file, folder, now) || (dayIn(app, folder)(file) >= today && !isCopyName(file.basename)));
+
+function isNamedNow(app: App, file: TFile, folder: string, now: number): boolean {
+  const daily = dailyNotesOf(app);
+  return daily?.folder === folder && file.path === `${folder}/${(moment as unknown as (ms: number) => { format(as: string): string })(now).format(daily.format)}.md`;
+}
+
+/** Whether a note is a template: a question in one was asked of nobody. */
+export function isTemplate(app: App, path: string): boolean {
+  if (path.split('/').slice(0, -1).some((part) => /^_?templates?$/i.test(part))) return true;
+  const plugins = (app as { internalPlugins?: { getPluginById?: (id: string) => unknown } }).internalPlugins;
+  const templates = plugins?.getPluginById?.('templates') as { instance?: { options?: { folder?: unknown } } } | null | undefined;
+  const folder = str(templates?.instance?.options?.folder).replace(/^\/+|\/+$/g, '');
+  const daily = dailyNotesOf(app)?.template.replace(/^\/+|\.md$/g, '');
+  return (!!folder && path.startsWith(`${folder}/`)) || (!!daily && path === `${daily}.md`);
 }

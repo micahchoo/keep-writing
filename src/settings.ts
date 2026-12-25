@@ -1,11 +1,11 @@
 // Plugin settings and the settings tab.
 
 import { BANK_SHARE, bankNotes } from './bank';
-import { bankKey, bankWeight } from './bank-mix';
+import { bankKey, bankWeight, normalizeBankWeights } from './bank-mix';
 import type { BankWeights } from './bank-mix';
 import { BankInstallModal, NewBankModal, offerBankUpdate, openBankNote } from './bank-modals';
 import { STARTER_BANK } from './starter-bank';
-import { CRAFT_LENS, FOLLOW_UP_LENS, INVITATION_LENS, LENS_VERSION, MAX_LENS_WORDS, MAX_STANCE_WORDS, STANCE, lensProblem, lensText } from './lens';
+import { CRAFT_LENS, FOLLOW_UP_LENS, INVITATION_LENS, LENS_VERSION, MAX_LENS_WORDS, MAX_STANCE_WORDS, STANCE, lensProblem, lensText, readLens } from './lens';
 import { paragraphJar, paragraphsByFolder } from './paragraphs';
 import { serverAdvice } from './endpoint';
 import { dailyAdvice, dailyNotesOf } from './daily';
@@ -98,6 +98,89 @@ export const DEFAULT_SETTINGS: KeepWritingSettings = {
   starterOffered: false,
   updateOfferedFor: '',
 };
+
+const isText = (v: unknown): v is string => typeof v === 'string';
+const text = (v: unknown): string | null => (isText(v) && v.trim() ? v.trim() : null);
+const folder = (v: unknown): string | null => (isText(v) ? stripSlashes(v) || null : null);
+/** Words of the owner's that are too long for the box are not used, and not thrown away either. */
+const lens = (max?: number) => (v: unknown): string | null => (isText(v) ? readLens(v, max) || (v.trim() ? null : '') : null);
+const isPlain = (v: unknown): v is object => !!v && typeof v === 'object' && !Array.isArray(v);
+
+/** How each setting is read from the file: the value, or null when what stands there is none. */
+const READ: { [K in Exclude<keyof KeepWritingSettings, 'apiKey'>]: (v: unknown) => KeepWritingSettings[K] | null } = {
+  baseUrl: text,
+  model: text,
+  bankShare: (v) => (typeof v === 'number' && Number.isFinite(v) ? normalizeBankShare(v) : null),
+  bankWeights: (v) => (isPlain(v) ? normalizeBankWeights(v) : null),
+  maxTokens: (v) => (typeof v === 'number' && Number.isFinite(v) && v >= 1 ? Math.floor(v) : null),
+  enableModel: (v) => (typeof v === 'boolean' ? v : null),
+  craftLens: lens(),
+  invitationLens: lens(),
+  followUpLens: lens(),
+  stance: lens(MAX_STANCE_WORDS),
+  lensVersion: (v) => (typeof v === 'number' ? v : null),
+  sittingsFolder: folder,
+  bankFolder: folder,
+  writingFolders: (v) => (Array.isArray(v) && v.every(isText) ? readFolders(v) : null),
+  starterOffered: (v) => (typeof v === 'boolean' ? v : null),
+  updateOfferedFor: (v) => (isText(v) ? v : null),
+};
+
+/** What a person calls the settings that they can see. The others are the plugin's own notes. */
+const CALLED: Partial<Record<keyof KeepWritingSettings, string>> = {
+  baseUrl: 'Server address', model: 'Model name', bankShare: 'Use saved questions', bankWeights: 'How often each bank appears', maxTokens: 'Response length limit', enableModel: 'Generate questions with AI',
+  craftLens: 'When you ask about a paragraph', invitationLens: 'When a paragraph is drawn', followUpLens: 'When you mark an answer', stance: 'Who is asking', sittingsFolder: 'Daily notes folder', bankFolder: 'Question bank folder', writingFolders: 'Ask about writing in',
+};
+
+export interface ReadSettings {
+  settings: KeepWritingSettings;
+  /**
+   * What stood in the file and could not be used, with the value that is used in its place. It goes back into the file
+   * at each save, until its owner changes that setting.
+   */
+  unread: Map<string, { stands: unknown; used: string }>;
+  /** The names of those that a person knows. */
+  names: string[];
+}
+
+/**
+ * Pure: the settings a file holds. One value of a wrong type is that value's own default, and the rest is kept: a folder
+ * that was a number stopped the whole plugin from loading (until 0.13.0). What the plugin does not know stays too.
+ */
+export function readSettings(stored: Record<string, unknown>): ReadSettings {
+  const settings: KeepWritingSettings = { ...DEFAULT_SETTINGS, writingFolders: [...DEFAULT_SETTINGS.writingFolders], bankWeights: {} };
+  const unread: ReadSettings['unread'] = new Map();
+  const names: string[] = [];
+  for (const [key, value] of Object.entries(stored)) {
+    if (key === 'apiKey' || key === '__proto__') continue;
+    if (!Object.hasOwn(READ, key)) {
+      Object.assign(settings, { [key]: value });
+      continue;
+    }
+    const known = key as keyof typeof READ;
+    let read: unknown = READ[known](value);
+    // Of a list of folders, those that are folders.
+    if (known === 'writingFolders' && read === null && Array.isArray(value)) read = readFolders(value).length ? readFolders(value) : null;
+    if (read !== null) Object.assign(settings, { [known]: read });
+    // An empty box is a value left out, and a list with one wrong thing in it is not as it was.
+    if (read === null ? value !== '' && value !== undefined : known === 'writingFolders' && !(value as unknown[]).every(isText)) {
+      unread.set(known, { stands: value, used: JSON.stringify(settings[known]) });
+      const name = CALLED[known];
+      if (name) names.push(name);
+    }
+  }
+  return { settings, unread, names };
+}
+
+/** Pure: what goes into the file. A value that could not be read stays as it stood, until the setting has another value than the one used for it. */
+export function settingsToSave({ apiKey: _apiKey, ...settings }: KeepWritingSettings, unread: ReadSettings['unread']): Record<string, unknown> {
+  const out: Record<string, unknown> = { ...settings };
+  for (const [key, { stands, used }] of unread) {
+    if (JSON.stringify(out[key]) === used) out[key] = stands;
+    else unread.delete(key);
+  }
+  return out;
+}
 
 export interface SettingsHost extends Plugin {
   settings: KeepWritingSettings;

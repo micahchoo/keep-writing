@@ -28,7 +28,7 @@
 
 import { normalizePath } from 'obsidian';
 import type { App, TFile } from 'obsidian';
-import { parseAsks } from './asks';
+import { parseAsks, sameAsks, standingAsks } from './asks';
 import { answeredInVault } from './links';
 import { notSaved, staysWritten, writeNote } from './note-write';
 import { fileFacts, paragraphAt, paragraphOf } from './paragraphs';
@@ -283,8 +283,24 @@ export function cursorAt(document: string, spot: Spot): Cursor | null {
   const { start } = block;
   const answer = parseAsks(document).find((a) => a.callout.start === start && a.firstParagraph)?.answer;
   if (answer) block = blocks.filter((b) => b.start >= answer.start && b.start < answer.end).at(-1) ?? block;
-  if (!block.open) return roomUnder(lines, block.tail);
-  return { line: block.end, ch: (lines[block.end] ?? '').replace(/\r$/, '').replace(/\s+\^[A-Za-z0-9-]+\s*$/, '').length };
+  return cursorIn(lines, block);
+}
+
+const cursorIn = (lines: string[], block: Block): Cursor =>
+  block.open ? { line: block.end, ch: (lines[block.end] ?? '').replace(/\r$/, '').replace(/\s+\^[A-Za-z0-9-]+\s*$/, '').length } : roomUnder(lines, block.tail);
+
+/**
+ * Pure: where to write the answer to a question, or null when it is not in this text. Of two that are alike it is the
+ * open one, or the last. When a word came under it meanwhile, writing goes on behind that.
+ */
+export function answerCursor(document: string, ask: { question: string; sourceRef: string }): Cursor | null {
+  const lines = document.split('\n');
+  const same = sameAsks(standingAsks(document), ask);
+  const at = same.filter((a) => a.state === 'open').at(-1) ?? same.at(-1);
+  if (!at) return null;
+  if (at.state === 'open') return roomUnder(lines, at.callout.end);
+  const last = blocksOf(document).filter((b) => b.start >= at.answer.start && b.start < at.answer.end).at(-1);
+  return last ? cursorIn(lines, last) : roomUnder(lines, at.callout.end);
 }
 
 // ---------------------------------------------------------------------------

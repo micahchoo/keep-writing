@@ -209,3 +209,121 @@
   font-size: var(--font-smaller);
   opacity: 0.75;
 }
+
+/* The questions left open: a question fills its row, with one quiet button beside it. */
+
+/* Held at its top and not at its middle: rows that come below do not move the rows above. */
+body:not(.is-mobile) .modal.kw-left {
+  align-self: flex-start;
+  margin-top: 10vh;
+  max-height: 80vh;
+}
+
+.kw-left .kw-note {
+  color: var(--text-muted);
+  font-size: var(--font-smaller);
+}
+
+.kw-left .kw-left-search {
+  width: 100%;
+  height: auto;
+  min-height: var(--input-height);
+  margin-top: var(--size-4-3);
+}
+
+.kw-left-list {
+  list-style: none;
+  margin: var(--size-4-3) 0;
+  padding: 0;
+}
+
+.kw-left-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--size-4-1) var(--size-4-2);
+  padding: var(--size-2-2) 0;
+}
+
+.kw-left-row + .kw-left-row {
+  border-top: 1px solid var(--background-modifier-border);
+}
+
+/* Beside its button while there is room for some words in a line, and over it when there is not. */
+.kw-left-row .kw-left-ask {
+  flex: 1 1 12em;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: center;
+  gap: var(--size-2-1);
+  min-width: 0;
+  height: auto;
+  padding: var(--size-4-2);
+  background: none;
+  border-radius: var(--radius-m);
+  box-shadow: none;
+  text-align: start;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+@media (hover: hover) {
+  .kw-left-row .kw-left-ask:not(.kw-left-over):hover {
+    background: var(--background-modifier-hover);
+  }
+}
+
+/* With forced colours a shadow is not drawn, and an outline that has no colour is. */
+.modal.kw-left button:focus-visible,
+.modal.kw-left input:focus-visible {
+  outline: 2px solid transparent;
+}
+
+.kw-left-row .kw-left-ask:focus-visible {
+  box-shadow: 0 0 0 2px var(--background-modifier-border-focus);
+}
+
+.kw-left-question {
+  color: var(--text-normal);
+  font-size: var(--font-ui-medium);
+  line-height: var(--line-height-tight);
+}
+
+.kw-left-over .kw-left-question {
+  color: var(--text-muted);
+}
+
+.kw-left-row .kw-left-over {
+  cursor: default;
+}
+
+/* As wide with one word as with the other, so that a press does not move it. */
+.kw-left-row .kw-left-act {
+  min-width: 7.5em;
+  height: auto;
+  min-height: var(--input-height);
+  color: var(--text-muted);
+}
+
+.kw-left-act[aria-disabled='true'] {
+  visibility: hidden;
+}
+
+/* Its line is kept when it says nothing, so that the list does not jump when it does. */
+.kw-left-status {
+  min-height: 1.5em;
+  margin-top: var(--size-4-2);
+}
+
+.kw-left-none {
+  margin-top: var(--size-4-3);
+}
+
+.kw-left-status:focus {
+  outline: none;
+}
+
+.is-mobile .kw-left-row button,
+.is-mobile .kw-left-more {
+  min-height: 44px;
+}

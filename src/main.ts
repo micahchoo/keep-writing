@@ -19,12 +19,11 @@ import { carryCursor, notUndone } from './carried-cursor';
 import { idStays } from './id-stays';
 import { endsKeptAnswer, pickAnswer, sameAnswer } from './asks';
 import type { FindLine, PickedAnswer } from './asks';
-import { Interview, emptyDrawLine, jarsLine } from './interview';
+import { Interview, dayStamp, emptyDrawLine, jarsLine } from './interview';
 import { createModel, fetcher } from './model';
 import type { Model } from './model';
 import { BankInstallModal, offerBankUpdate } from './bank-modals';
-import { normalizeBankWeights } from './bank-mix';
-import { INVITATION_WHERE, LENS_VERSION, MAX_STANCE_WORDS, REVISIT_WHERE, readLens, upgradeLens } from './lens';
+import { INVITATION_WHERE, LENS_VERSION, REVISIT_WHERE, readLens, upgradeLens } from './lens';
 import { GraduateModal } from './graduate-modal';
 import { canTakeBack, nameOf } from './take-back';
 import type { Graduate } from './take-back';
@@ -35,17 +34,19 @@ import type { Finding } from './doctor';
 import type { Choice } from './modals';
 import { sittingName } from './paragraphs';
 import { openView, saveEditors } from './note-write';
-import { RETURN_TO, cursorAt, spotAt } from './place';
+import { RETURN_TO, answerCursor, cursorAt, spotAt } from './place';
 import type { Cursor, Found } from './place';
+import { LeftOpenModal } from './left-open-modal';
+import { endPress } from './one-press';
 import { LeaveModal, PlaceModal, PlaceNotice, Typing, isTodaysNote } from './place-offer';
 import { formatRef } from './refs';
 import { Refused, refusalLine } from './refusal';
-import { DEFAULT_SETTINGS, KeepWritingSettingTab, keepBanksFresh, keepFoldersFresh, normalizeBankShare, readFolders } from './settings';
+import { DEFAULT_SETTINGS, KeepWritingSettingTab, keepBanksFresh, keepFoldersFresh, readSettings, settingsToSave } from './settings';
 import { STARTER_BANK } from './starter-bank';
-import type { KeepWritingSettings } from './settings';
+import type { KeepWritingSettings, ReadSettings } from './settings';
 import { isSitting } from './target';
 import { findServers as probeServers } from './endpoint';
-import { DAY_FORMAT, dailyNotesOf, sharesDailyFolder } from './daily';
+import { DAY_FORMAT, dailyNotesOf, isNewDay, sharesDailyFolder } from './daily';
 import { SetupModal } from './setup-modal';
 import type { Probe } from './endpoint';
 
@@ -60,6 +61,7 @@ const FOLLOW_UP = 'Ask a follow-up';
 const STOP_THIS = 'Stop the follow-ups';
 const SEE_THESE = 'See the follow-ups';
 const SHOW_QUESTIONS = 'Show the questions you asked for';
+const LEFT_OPEN = 'Show the questions you left open';
 const STOP_QUESTIONS = 'Stop making questions';
 const LEAVE = 'Leave a place to return to';
 const LEAVE_WORDS = 'Leave a place, in your own words';
@@ -192,7 +194,7 @@ export default class KeepWritingPlugin extends Plugin {
       standing: () => !!this.said?.messageEl.isConnected,
       hide: () => this.said?.hide(),
     });
-    this.register(() => { this.asking.requests.clear(); this.askingView.close(); });
+    this.register(() => { this.asking.requests.clear(); this.askingView.close(); this.leftOpen?.close(); });
 
     this.registerEvent(this.app.vault.on('rename', (file, from) => { if (file instanceof TFile) this.asking.renamed(file, from); }));
 
@@ -216,7 +218,7 @@ export default class KeepWritingPlugin extends Plugin {
     this.app.workspace.onLayoutReady(() => {
       this.registerEvent(
         this.app.vault.on('create', (file) => {
-          if (file instanceof TFile && isSitting(file, this.settings.sittingsFolder)) {
+          if (file instanceof TFile && isSitting(file, this.settings.sittingsFolder) && isNewDay(this.app, file, this.settings.sittingsFolder, dayStamp(new Date()))) {
             this.run(() => this.interview.seed(file));
           }
         }),
@@ -251,6 +253,7 @@ export default class KeepWritingPlugin extends Plugin {
       },
     });
     this.addCommand({ id: 'show-questions', name: SHOW_QUESTIONS, icon: 'messages-square', callback: () => this.run(() => this.asking.open()) });
+    this.addCommand({ id: 'show-open-questions', name: LEFT_OPEN, icon: 'message-circle-dashed', callback: () => this.openLeftOpen() });
     this.addCommand({ id: 'stop-questions', name: STOP_QUESTIONS, icon: 'circle-stop', callback: () => this.say(this.asking.stopAll()) });
     this.addCommand({
       id: 'leave-place',
@@ -399,10 +402,14 @@ export default class KeepWritingPlugin extends Plugin {
     const where = target ? `only ${target}` : jarsLine(jars);
     // A place with nothing to ask about is gone to, not asked about.
     const only = place && !drawn[0]?.pickUp ? [placeChoice(place)] : [];
-    const rows: Choice<Drawn | Found | typeof OWN>[] = [...only, ...drawn.map((d) => drawnChoice(d, place)), OWN_ROW];
+    const rows: Choice<Drawn | Found | typeof OWN | typeof LEFT>[] = [...only, ...drawn.map((d) => drawnChoice(d, place)), OWN_ROW, LEFT_ROW];
     choose(this.app, rows, where, (pick) => {
       if (pick === OWN) {
         this.run(() => this.askOwn(sitting));
+        return;
+      }
+      if (pick === LEFT) {
+        this.openLeftOpen();
         return;
       }
       if ('place' in pick) {
@@ -416,6 +423,31 @@ export default class KeepWritingPlugin extends Plugin {
       // earlier Sitting — that one is interviewed, and reads in place.
       else this.asking.paragraph(sitting, source, pick.pickUp ? 'pointed' : 'picked', pick.pickUp ? place : null);
     });
+  }
+
+  /** The questions left open. One list at a time: a second press of the command is the same press. */
+  private leftOpen: LeftOpenModal | null = null;
+
+  private openLeftOpen(): void {
+    if (this.unloaded || this.leftOpen?.isShowing) return;
+    const { sittingsFolder, bankFolder } = this.settings;
+    this.leftOpen = new LeftOpenModal(this.app, { sittingsFolder, bankFolder }, {
+      refuses: (ask) => this.interview.refusesAnswer(ask),
+      answer: (ask, press) => {
+        endPress(this.app, press, () => {
+          const leaf = openView(this.app, ask.file)?.leaf;
+          if (leaf) this.app.workspace.setActiveLeaf(leaf, { focus: true });
+        });
+        this.run(async () => {
+          await this.showForWriting(ask.file);
+          if (!(await moveCursor(this.app, ask.file, (text) => answerCursor(text, ask)))) this.say(`The question is not in ${ask.file.basename} any more.`);
+        });
+      },
+      letGo: (ask) => this.inTurn(() => this.interview.letGo(ask)),
+      putBack: (ask) => this.inTurn(() => this.interview.putBack(ask)),
+      draw: () => this.run(() => this.drawQuestion()),
+    });
+    this.leftOpen.open();
   }
 
   /** Ask my own: the shelf, searched; a pick or a new question goes back to the Interview. */
@@ -866,21 +898,25 @@ export default class KeepWritingPlugin extends Plugin {
     return createModel(this.settings, (e) => console.debug('[keep-writing]', e));
   }
 
+  /** What stands in the settings file and could not be read. */
+  private unread: ReadSettings['unread'] = new Map();
+  /** The whole file could not be read. It is set aside before the first save. */
+  private isFileUnread = false;
+
   async loadSettings(): Promise<void> {
     const loaded: unknown = await this.loadData();
-    const data = loaded && typeof loaded === 'object' ? loaded as Partial<KeepWritingSettings> & { followUpOffer?: unknown } : {};
-    // `followUpOffer` is 0.2.9's saved offer. Spreading `data` would carry it
-    // into every later write; it is dropped instead.
-    const { followUpOffer: _offer, ...stored } = data;
-    this.settings = { ...DEFAULT_SETTINGS, ...stored };
-    if (stored.writingFolders !== undefined) this.settings.writingFolders = readFolders(stored.writingFolders);
+    // No file is null. A file that is no JSON, or holds something else than settings, is not the same as none.
+    this.isFileUnread = loaded === undefined || (loaded !== null && (typeof loaded !== 'object' || Array.isArray(loaded)));
+    // `followUpOffer` is 0.2.9's saved offer. Kept, it would go into every later write; it is dropped instead.
+    const { followUpOffer: _offer, ...data } = (loaded && !this.isFileUnread ? loaded : {}) as Record<string, unknown>;
+    const { settings, unread, names } = readSettings(data);
+    this.settings = settings;
+    this.unread = unread;
     const secret = this.app.secretStorage.getSecret('keep-writing-api-key');
     const legacy = typeof data.apiKey === 'string' ? data.apiKey : '';
     if (!secret && legacy) this.app.secretStorage.setSecret('keep-writing-api-key', legacy);
     this.settings.apiKey = this.app.secretStorage.getSecret('keep-writing-api-key') ?? '';
     if (legacy && !secret && this.settings.apiKey !== legacy) throw new Error('API key migration failed. The existing settings were preserved.');
-    this.settings.bankShare = normalizeBankShare(data.bankShare);
-    this.settings.bankWeights = normalizeBankWeights(data.bankWeights);
     // A Lens edited before the list moved into it keeps the list in front.
     // Written back only when that changed one; otherwise the version is saved
     // with the next write, and reading an old Lens again gives the same answer.
@@ -889,14 +925,20 @@ export default class KeepWritingPlugin extends Plugin {
     const upgraded = craft !== data.craftLens || invitation !== data.invitationLens;
     this.settings.craftLens = readLens(craft);
     this.settings.invitationLens = readLens(invitation);
-    this.settings.followUpLens = readLens(data.followUpLens);
-    this.settings.stance = readLens(data.stance, MAX_STANCE_WORDS);
     this.settings.lensVersion = LENS_VERSION;
+    if (this.isFileUnread) new Notice(`The settings file of keep-writing could not be read, so the default settings are used. Before anything is saved, the file is kept beside it as ${UNREAD_FILE}.`, WORDS_MS);
+    else if (names.length) new Notice(`Not readable in the settings of keep-writing: ${names.join(', ')}. The default is used, and the file keeps what stands there until you change that setting.`, WORDS_MS);
     if ('apiKey' in data || upgraded) await this.persistSettings();
   }
   private async persistSettings(): Promise<void> {
-    const { apiKey: _apiKey, ...settings } = this.settings;
-    await this.saveData(settings);
+    if (this.isFileUnread) {
+      const { adapter, configDir } = this.app.vault;
+      const folder = this.manifest.dir ?? `${configDir}/plugins/${this.manifest.id}`;
+      // When that cannot be done, nothing is saved: it throws, and the person reads why.
+      if (await adapter.exists(`${folder}/data.json`)) await adapter.write(`${folder}/${UNREAD_FILE}`, await adapter.read(`${folder}/data.json`));
+      this.isFileUnread = false;
+    }
+    await this.saveData(settingsToSave(this.settings, this.unread));
   }
   async saveSettings(): Promise<void> {
     this.app.secretStorage.setSecret('keep-writing-api-key', this.settings.apiKey);
@@ -913,6 +955,10 @@ export default class KeepWritingPlugin extends Plugin {
 /** The Draw's fourth row (CONTEXT.md — Ask my own). Not a draw: the Bank jar picked by hand. */
 const OWN = Symbol('ask my own');
 const OWN_ROW: Choice<typeof OWN> = { value: OWN, title: 'Ask my own…', note: 'search every bank, or write a new question', sticky: true };
+
+/** And the fifth: before a new question, one that was asked already. */
+const LEFT = Symbol('left open');
+const LEFT_ROW: Choice<typeof LEFT> = { value: LEFT, title: 'One you left open…', note: 'questions with nothing written under them, the newest first', sticky: true };
 
 /** Pure: a place there is nothing to ask about, as a row that goes there. */
 function placeChoice(place: Found): Choice<Found> {
@@ -931,6 +977,9 @@ function drawnChoice(drawn: Drawn, place: Found | null): Choice<Drawn> {
   if (words) return { value: drawn, title: words, note: [what, title, ...meta, `“${place.place.excerpt}”`].join(' · ') };
   return { value: drawn, title: text.replace(/\s+/g, ' ').trim(), note: [what, title, ...meta].join(' · ') };
 }
+
+/** A settings file that is no settings file, kept before it is written over. */
+const UNREAD_FILE = 'data-unreadable.json';
 
 /** Long enough to read a few sentences of one's own. */
 const WORDS_MS = 12_000;

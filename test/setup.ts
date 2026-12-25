@@ -6,6 +6,8 @@ import { plugin } from 'bun';
 import { mock } from 'bun:test';
 // The library Obsidian parses properties with, so what is broken there is broken here.
 import { parse } from 'yaml';
+// Obsidian hands on this very library.
+import moment from 'moment';
 
 // The browser timer used to yield large draws; Bun supplies the same timer API.
 Object.defineProperty(globalThis, 'window', { value: globalThis, configurable: true });
@@ -25,6 +27,8 @@ plugin({
 });
 
 mock.module('obsidian', () => ({
+  moment,
+  debounce: (fn: (...a: unknown[]) => void) => fn,
   Notice: class {
     constructor(public message: string) {}
   },
@@ -49,7 +53,6 @@ mock.module('obsidian', () => ({
   TFile: class {},
   TFolder: class {},
   setIcon: () => {},
-  debounce: (fn: (...a: unknown[]) => void) => fn,
   // The real thing, not a pass-through: a mock that handed the path back
   // unchanged would make every test about path handling a lie. Matches the
   // documented behaviour — collapse `\` and repeated `/` to one `/`, drop

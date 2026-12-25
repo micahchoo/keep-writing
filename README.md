@@ -17,10 +17,11 @@ A blank page stops you; a question doesn't. keep-writing puts one into your dail
 - **Lets you rewrite how it asks.** The AI's instructions are in settings: who is asking, and where it looks for each kind of question. The reply format stays fixed, so no edit can stop the questions, and every box has a way back to its default.
 - **Lets you stop.** **Finish for now** keeps your answer and links it to its question. No model is called and no question comes after it.
 - **Follows up, when you ask.** Mark an answer done, and the model reads it and makes the next questions. Write on while it works: no list opens by itself, and the questions wait until you ask to see them. You can stop it.
+- **Finds the questions you left open.** Three at a time, the newest first, with a search through all of them. Press one, and the cursor is under it. Will you never answer it? Let it go. Works without AI.
 - **Opens where you stopped.** Leave a place to return to, with one press or in your own words, in any note. The next time you open today's note it offers that place: go there, later, or drop it. Works without AI.
 - **Links every answer** to the question that caused it, which is what stops a question coming back once you have answered it.
 - **Grows pieces out of days.** A question and its follow-ups can leave the daily note and become a piece of its own, with every link following the words. Changed your mind, today or next year? Take it back: the words return to their place under their questions, with all that you wrote in the piece since.
-- **Never writes your prose.** It adds frontmatter, a block id on your answer, and the question itself, with the words it asks about quoted under it. The only other writes are ones you start: a question you typed, added to `Bank/Custom.md`, and ids the bank check adds to bank lines. No sentence of yours is ever edited or reworded.
+- **Never writes your prose.** It adds frontmatter, a block id on your answer, and the question itself, with the words it asks about quoted under it. The only other writes are ones you start: a question you typed, added to `Bank/Custom.md`, a line in a question that you let go, empty lines to write on, and ids the bank check adds to bank lines. No sentence of yours is ever edited or reworded.
 
 ## Getting started
 
@@ -59,6 +60,7 @@ On the editor's right-click menu under **keep-writing**, and in the command pale
 | **Mark this answer done, and follow up** | Keeps the answer the same way, then makes follow-ups. Run it again to see the ones that wait. When none wait, it makes new ones. |
 | **Show the questions you asked for** | What the model made and what it is making still. Pick one, ask for others, stop, or let go. |
 | **Stop making questions** | Ends every request that is under way. Your server may still work on the last one for a while. |
+| **Show the questions you left open** | Questions in your daily notes with nothing written under them. Press one to write its answer, or **Let it go**. It is also the last line of the draw. |
 | **Leave a place to return to** | Keeps where you are, in any note. **Leave a place, in your own words** lets you say what to come back to. |
 | **Return to the place you left** | Shows the place that waits, whenever you want it. |
 | **Ask about the selection** | Highlight text in **any** note and be asked about it. The question lands in today's note. |
@@ -73,7 +75,7 @@ On the editor's right-click menu under **keep-writing**, and in the command pale
 
 ## On a phone
 
-Where the editor menu opens on a phone, its keep-writing actions are listed flat, because a submenu wants a hover. The quickest way in is the toolbar: in Settings → Toolbar, add **keep-writing: Draw a question**, **keep-writing: Finish for now** and **keep-writing: Leave a place to return to**. Finish has a check mark and Leave a place has a bookmark. **Mark this answer done, and follow up** has a speech bubble with an arrow. A phone has no status bar, so add **keep-writing: Show the questions you asked for** too, with its two speech bubbles.
+Where the editor menu opens on a phone, its keep-writing actions are listed flat, because a submenu wants a hover. The quickest way in is the toolbar: in Settings → Toolbar, add **keep-writing: Draw a question**, **keep-writing: Finish for now** and **keep-writing: Leave a place to return to**. Finish has a check mark and Leave a place has a bookmark. **Mark this answer done, and follow up** has a speech bubble with an arrow. A phone has no status bar, so add **keep-writing: Show the questions you asked for** too, with its two speech bubbles. **keep-writing: Show the questions you left open** has a dashed bubble.
 
 ## Settings
 

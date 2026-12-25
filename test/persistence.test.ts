@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
 import KeepWritingPlugin from '../src/main';
+import { DEFAULT_SETTINGS } from '../src/settings';
 import { LENS_VERSION, MAX_LENS_WORDS, REVISIT_WHERE } from '../src/lens';
 function host(data: unknown, initial?: string, fail = false) {
   let secret = initial;
@@ -100,4 +101,56 @@ test('new questions are offered once per version, and only when installed banks 
     await offer();
     expect(shown).toHaveLength(1);
   } finally { OfferModal.prototype.open = previous; }
+});
+
+// A folder that was a number stopped the plugin from loading (0.12.0 and before).
+const WRONG: unknown[] = [7, null, true, [], ['x', 3], {}, { a: 1 }, 'text', -1, 1e999];
+test('a value of any wrong type in any setting: the plugin loads, the rest is kept, and the file keeps what stood there', async () => {
+  const good = { sittingsFolder: 'Days', bankFolder: 'Asks', model: 'mine', maxTokens: 500, stance: 'A friend.', someone: 'else', lensVersion: LENS_VERSION };
+  for (const key of Object.keys(DEFAULT_SETTINGS).filter((k) => k !== 'apiKey' && k !== 'lensVersion')) {
+    for (const value of WRONG) {
+      const h = host({ ...good, [key]: value });
+      await h.plugin.loadSettings();
+      const { settings } = h.plugin;
+      const now = settings[key as keyof typeof settings];
+      expect([key, typeof now, Array.isArray(now)]).toEqual([key, typeof DEFAULT_SETTINGS[key as keyof typeof settings], Array.isArray(DEFAULT_SETTINGS[key as keyof typeof settings])]);
+      for (const [k, v] of Object.entries(good)) if (k !== key) expect((settings as unknown as Record<string, unknown>)[k]).toEqual(v);
+      if (key !== 'updateOfferedFor' && key !== 'starterOffered') {
+        await h.plugin.saveSettings();
+        const saved = h.writes.at(-1) as Record<string, unknown>;
+        // What could be used is saved as it is used; what could not stands as it stood.
+        if (typeof value !== typeof DEFAULT_SETTINGS[key as keyof typeof settings]) expect([key, saved[key]]).toEqual([key, value]);
+      }
+    }
+  }
+});
+
+test('a wrong value goes when its owner changes that setting', async () => {
+  const h = host({ sittingsFolder: 7, bankShare: 'much' });
+  await h.plugin.loadSettings();
+  h.plugin.settings.sittingsFolder = 'Days';
+  await h.plugin.saveSettings();
+  expect(h.writes.at(-1)).toMatchObject({ sittingsFolder: 'Days', bankShare: 'much' });
+  // And it does not come back when they choose the default again.
+  h.plugin.settings.sittingsFolder = DEFAULT_SETTINGS.sittingsFolder;
+  await h.plugin.saveSettings();
+  expect(h.writes.at(-1)).toMatchObject({ sittingsFolder: DEFAULT_SETTINGS.sittingsFolder });
+});
+
+test('a settings file that cannot be read is kept beside the new one before anything is saved', async () => {
+  for (const broken of [undefined, [], 'text', 7]) {
+    const h = host(broken);
+    const files: Record<string, string> = { '.obsidian/plugins/keep-writing/data.json': '{"sittingsFolder": "Da' };
+    Object.assign(h.plugin.app, { vault: { configDir: '.obsidian', adapter: { exists: async (p: string) => p in files, read: async (p: string) => files[p], write: async (p: string, t: string) => { files[p] = t; } } } });
+    Object.assign(h.plugin, { manifest: { id: 'keep-writing', dir: '.obsidian/plugins/keep-writing' } });
+    await h.plugin.loadSettings();
+    expect(h.writes).toEqual([]);
+    await h.plugin.saveSettings();
+    expect(files['.obsidian/plugins/keep-writing/data-unreadable.json']).toBe('{"sittingsFolder": "Da');
+    expect(h.writes).toHaveLength(1);
+  }
+  const none = host(null);
+  await none.plugin.loadSettings();
+  await none.plugin.saveSettings();
+  expect(none.writes).toHaveLength(1);
 });

@@ -161,6 +161,39 @@ The paragraph itself gets no mark. It is found by its id if it has one, or by it
 
 On a day with `about`, a place left on an earlier day about the same note comes first.
 
+## See the questions you left open
+
+A question that you did not answer stays in its daily note, and after a week nobody sees it. **Show the questions you left open** brings such questions back. It is in the command palette, and **One you left open…** is the last line when you draw.
+
+The list shows three questions, the newest first. It does not say how many there are. **Show three more** goes further back, and the search looks through all of them: in the question, the name of the note, and the first words of the text it asks about.
+
+- **Press a question.** Its note opens, and the cursor is under the question. When there is no room to write, the plugin adds empty lines there. It adds nothing else.
+- **Let it go** when you will not answer it. The question stays in its note, with one more line:
+
+```markdown
+> [!ask] who taught you to swim?
+> from [[Bank/autobiographical#^b2]]
+> let go: 2026-03-01
+```
+
+**Put it back** is in the same row until you close the list. Later, delete that line in the note, and the question is open again.
+
+A question is open when nothing is written under it. These are the rules:
+
+- One word is an answer, and so is a picture. You do not have to run **Finish for now**. A half answer is not in this list; to come back to one, [leave a place](#leave-a-place-to-return-to).
+- A heading, an empty bullet, a comment or a line across the page is not an answer.
+- The same question in two notes is one row. When you answered it on the same day or later, it is closed. When you drew it again after you answered it, the new one is open. A finished answer closes its question for good, also when you delete the answer later.
+- The copy that a sync tool makes of a note adds no row.
+- The question at the end of the day, from a bank line with `#role/bookmark`, is not in the list. Your template asks it each day.
+- Only your daily notes folder is read. Templates, code and comments are not.
+- A question without a `from` line was not put there by the plugin, and is not in the list.
+
+A row stays where it is while the list is open. When you answer the question on another device meanwhile, its row says so.
+
+Letting a question go does not take it out of its bank. A draw can bring it again. To stop that, delete its line in the bank.
+
+The list is made when you open it, from the notes as they are then, with what you typed and did not save yet. The plugin keeps no list of its own, and nothing is sent.
+
 ## The three model jobs
 
 JSON out. One request is enough when the reply can be used. When it cannot, the plugin asks again: at most four requests for follow-ups, and two for any other questions. When the server fails, follow-ups are asked for once more, and other questions are not. All of this together gets 20 minutes. Then nothing more is sent, and a message says so. Every call runs at temperature 0 except the Follow-up, which is sampled so that marking again finds other questions.

@@ -29,6 +29,8 @@ import { ensureCustomBank } from './bank-authoring';
 import { answeredBy, saysItAnswers } from './links';
 import { NOTE_CHANGED, addressSource } from './blocks';
 import { runClosing } from './closing';
+import { letGo, putBack, stillOpen } from './left-open';
+import type { LeftAsk } from './left-open';
 import { openView, staysWritten } from './note-write';
 import { CRAFT_LENS, FOLLOW_UP_LENS, INVITATION_LENS, STANCE, lensText } from './lens';
 import { graduate } from './graduation';
@@ -751,6 +753,36 @@ export class Interview {
     if (!ref) return false;
     await this.ask(file, question, ref);
     return true;
+  }
+
+  // -------------------------------------------------------------------------
+  // The questions left open (left-open.ts)
+
+  /** Why this question is not to be answered now, by the text in its editor when it is open, or null when it is. */
+  async refusesAnswer(ask: LeftAsk): Promise<string | null> {
+    const file = this.now(ask.file);
+    if (!file) return `${ask.file.basename} is gone, and the question with it.`;
+    try {
+      stillOpen(openView(this.app, file)?.getViewData() ?? (await this.app.vault.cachedRead(file)), ask);
+      return null;
+    } catch (e) {
+      return refusalLine(e);
+    }
+  }
+
+  /** The owner will not answer this one. It stays in its note, marked with the day. */
+  letGo(ask: LeftAsk): Promise<void> {
+    return letGo(this.app, this.standing(ask), dayStamp(new Date()));
+  }
+
+  /** They will, after all. */
+  putBack(ask: LeftAsk): Promise<void> {
+    return putBack(this.app, this.standing(ask));
+  }
+
+  /** A sync that deletes a note and writes it again makes another file of it, at the same path. */
+  private standing(ask: LeftAsk): LeftAsk {
+    return { ...ask, file: this.now(ask.file) ?? ask.file };
   }
 
   // -------------------------------------------------------------------------

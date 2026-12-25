@@ -21,6 +21,7 @@ import { answeredKeys, withAnswer } from './links';
 import { markdownLines } from './markdown-lines';
 import { writeNote } from './note-write';
 import { refusalLine } from './refusal';
+import { propertyLines } from './properties';
 import { formatRef, keyOfRef, parseRef, refOf, stripBlockDecoration } from './refs';
 import type { Ref } from './refs';
 
@@ -31,6 +32,10 @@ const ASK_TITLE = /^>\s*\[!ask\][+-]?\s*(.*?)\s*$/i;
 // still carry the `about [[...]]` clause of the slotted design.
 const FROM_LINE = /^>\s*from\s+\[\[([^\]|]+)(?:\|[^\]]*)?\]\]/i;
 const DUE_LINE = /^>\s*due:\s*(\d{4}-\d{2}-\d{2})\s*$/i;
+/** Written when the owner lets a question go: it stays to be read, and is not open any more. */
+const LET_GO_LINE = /^>\s*let go:\s*\d{4}-\d{2}-\d{2}\s*$/i;
+/** What else we write in a callout: the pasted source, and the embed that stood there until 2026-09-29. */
+const PASTED_LINE = /^>\s*(?:>.*|!\[\[[^\]]*\]\]\s*)?$/;
 const HEADING = /^#{1,6}\s/;
 const ASKED_HEADING = /^#{1,6}\s+Asked\s*$/;
 
@@ -129,6 +134,71 @@ export function parseAsks(
     i = answerEnd;
   }
   return asks;
+}
+
+/** An Ask as it stands in its note: nobody has written under it, somebody has, or it was let go. */
+export type AskState = 'open' | 'written' | 'let go';
+
+export interface StandingAsk extends Ask {
+  state: AskState;
+  /** The words of the owner's that it asks about, as they are pasted in it. */
+  pasted: string;
+}
+
+/** What is left of a line when the signs of Markdown are taken off it: a bullet or a box alone is no word yet. */
+const wordsIn = (line: string): string =>
+  line.replace(/%%.*?%%|<!--.*?-->/g, '').replace(/(?:^|\s)\^[A-Za-z0-9-]+\s*$/, '').replace(/^[\s>]*(?:(?:[-*+]|\d+[.)])(?:\s+\[.?\])?(?=\s|$)|#{1,6}(?=\s|$))?/, '').replace(/^\s*[-*_=\s]+$/, '').trim();
+
+/**
+ * Pure: the questions this plugin put in a note, and how each stands. One that Obsidian does not show as a question is
+ * none: in a block of code, in a comment, or further down in a quote. So is one without a source, which a person typed.
+ *
+ * "Open" is what Finish calls open: nothing is written under it. Words that were never finished are words. A picture is
+ * an answer; a heading, a bullet or a comment by itself is not, because a template puts those there.
+ */
+export function standingAsks(markdown: string): StandingAsk[] {
+  const lines = markdown.replace(/\r/g, '').split('\n');
+  const top = propertyLines(markdown);
+  const read = markdownLines(lines.slice(top).join('\n'));
+  const hidden = (n: number): boolean => n < top || !!read[n - top]?.verbatim;
+  return wholeAsks(lines.join('\n')).flatMap((ask) => {
+    const { start, end } = ask.callout;
+    if (!ask.sourceRef || hidden(start) || (start > top && lines[start - 1]?.startsWith('>'))) return [];
+    const inside = lines.slice(start + 1, end + 1);
+    const typed = inside.some((l) => ![FROM_LINE, DUE_LINE, LET_GO_LINE, PASTED_LINE].some((r) => r.test(l)));
+    const under = lines.slice(ask.answer.start, ask.answer.end).some((l, i) => {
+      const at = read[ask.answer.start + i - top];
+      return at?.verbatim === 'comment' || (at?.verbatim === 'html' && /^\s*<!--/.test(l)) || at?.level ? false : !!wordsIn(l);
+    });
+    const state: AskState = inside.some((l) => LET_GO_LINE.test(l)) ? 'let go' : typed || under ? 'written' : 'open';
+    return [{ ...ask, state, pasted: inside.filter((l) => /^>\s*>/.test(l)).map((l) => l.replace(/^>\s*>\s?/, '')).join('\n') }];
+  });
+}
+
+/** Pure: the Asks of a note that are this very question: its words and its source. */
+export const sameAsks = <T extends Pick<Ask, 'question' | 'sourceRef'>>(asks: T[], a: Pick<Ask, 'question' | 'sourceRef'>): T[] =>
+  asks.filter((b) => b.question === a.question && b.sourceRef === a.sourceRef);
+
+/** Pure: the note with an Ask let go: one line in its callout, under the source. Under pasted words it would run on in them. */
+export function withLetGo(markdown: string, ask: Ask, day: string): string {
+  const lines = markdown.split('\n');
+  const from = lines.findIndex((l, i) => i > ask.callout.start && i <= ask.callout.end && FROM_LINE.test(l));
+  if (from < 0) return markdown;
+  const line = lines[from] ?? '';
+  // The last line of a note has no line ending: the one it gets is that of the line above.
+  const eol = line.endsWith('\r') || (from === lines.length - 1 && lines[from - 1]?.endsWith('\r')) ? '\r' : '';
+  lines.splice(from, 1, line.replace(/\r?$/, eol), `> let go: ${day}${line.endsWith('\r') ? '\r' : ''}`);
+  return lines.join('\n');
+}
+
+/** Pure: that line taken out again. */
+export function withoutLetGo(markdown: string, ask: Ask): string {
+  const lines = markdown.split('\n');
+  const at = lines.findIndex((l, i) => i > ask.callout.start && i <= ask.callout.end && LET_GO_LINE.test(l));
+  if (at < 0) return markdown;
+  const [gone = ''] = lines.splice(at, 1);
+  if (at === lines.length && !gone.endsWith('\r')) lines[at - 1] = (lines[at - 1] ?? '').replace(/\r$/, '');
+  return lines.join('\n');
 }
 
 const levelOf = (heading: string): number => heading.search(/\s/);
@@ -285,8 +355,7 @@ export function idStands(markdown: string, ask: Ask, id: string): boolean {
 const plainText = (ask: Ask): string =>
   (ask.firstParagraphText ?? '').split('\n').map((l) => l.replace(/\s+\^[A-Za-z0-9-]+\s*$/, '').trimEnd()).join('\n');
 
-const twinsOf = (asks: Ask[], a: Pick<Ask, 'question' | 'sourceRef'>): Ask[] =>
-  asks.filter((b) => b.question === a.question && b.sourceRef === a.sourceRef);
+const twinsOf = sameAsks<Ask>;
 
 /** Pure: the answer at a line of the text in the editor, or null when the line is under no Ask. */
 export function pickAnswer(path: string, document: string, line: number): PickedAnswer | null {

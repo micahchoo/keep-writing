@@ -1,3 +1,26 @@
+# 0.13.0
+
+- **Show the questions you left open** is a new command. It lists the questions in your daily notes that have nothing written under them: three at a time, the newest first, with a search through all of them. Until now you had to find them by hand, because an open question looks like an answered one in Obsidian's search.
+- Press a question, and its note opens with the cursor under it, ready to write. This also works from reading view, in a folded part of a note, and when the note is in its own window.
+- **Let it go** marks a question that you will not answer, with one line in the question: `> let go: 2026-03-01`. The question stays in the note. **Put it back** takes the line out again.
+- When you draw, the last line is now **One you left open…**.
+- The list does not say how many questions are open. It is there to help you write one answer.
+- A setting that cannot be read no longer stops the plugin. Until now, a folder name in `data.json` that was not text did. The plugin now uses the default for that one setting, keeps all others, and says which one it was. The file keeps what stood there until you change that setting.
+- A daily note of a day that is over no longer gets an opening question when it comes into the vault. Until now, each such note that a sync brought got one when it had none under `## Asked`: the notes of a whole year on a new device, and the copies of a sync conflict. The plugin reads the day from the name of the note, in the form that is set in Daily notes. A note with another form of name counts as new. Such a question stays there until you delete it, and the new list shows it. When you make a note for an earlier day yourself, use **Draw a question**.
+- When the whole settings file cannot be read, it is kept as `data-unreadable.json` before new settings are saved. Until now it was written over with the defaults at the next start after an update.
+
+Known limits:
+
+- A question with a few words under it is not in the list, also when you did not finish it.
+- Three kinds of answer are not seen as one, so the question is still in the list: a number with a full stop and nothing more, as in `1987.`; words with `---` in the line directly below them; and words behind the `from` line of the question. **Let it go** does not change your words.
+- A question that left its daily note with a graduated piece is not in the list while it is in the piece.
+- A question that you let go can come again in a draw, because its bank still has it.
+- When you press a question and write nothing, the empty lines that were made for your answer stay in the note.
+- When another program writes a daily note in the same moment in which you let a question go, the lines from that program can be lost. In a test that wrote at that moment this happened in 1 of 25 runs. Obsidian's own way to change a file, without this plugin, lost 13 of 200 in a similar test.
+- When a property stands twice in a note, Obsidian cannot read the properties of that note, and does not change the links in them when you rename a note. This is so for each property, also for `return-to`. Delete one of the two lines.
+
+Tested in phone emulation. Not tested with a real phone or with a real screen reader.
+
 # 0.12.0
 
 - When you ask for a follow-up, you can write on while the model works. No list opens by itself. Until now, a list opened when the questions came, and the letters that you typed at that moment went into its search box.
