@@ -25,13 +25,13 @@
 
 import { normalizePath } from 'obsidian';
 import type { App, TFile } from 'obsidian';
-import { answerIdLine, parseAsks } from './asks';
+import { answerIdLine, parseAsks, sameAsks, wholeAsks } from './asks';
 import type { Ask } from './asks';
 import { ID_AT_END, RECORD, anchored, eolOf, idsOf, inEol, isCrlf, lineStarts, movedBy, partsOf, pathIn, placed, recordIn, retarget, stretchOf, takesIn, wholeYaml, yamlWithout } from './graduation-record';
 import type { GraduationRecord, OutAsk, OutPiece, Spelled } from './graduation-record';
 import { blockOf, rewriteBodyLinks, rewriteLinks } from './link-text';
 import { ANSWERS } from './links';
-import { WHOLE, notSaved, writeNote } from './note-write';
+import { WHOLE, notSaved, standsNow, staysWritten, writeNote } from './note-write';
 import { sittingName } from './paragraphs';
 import { headingsIn, paragraphsIn } from './piece-sections';
 import { listOf, readProperties, withProperty } from './properties';
@@ -315,13 +315,9 @@ export async function graduate(app: App, sitting: TFile, snapshot: string, choic
   const isSittingFrom = (source: string) => (path: string) => app.metadataCache.getFirstLinkpathDest(path, source)?.path === sitting.path;
   const texts = await linkingTexts(app, sitting, choices, snapshot, isSittingFrom);
   const idLines = await idLinesOf(app, sitting, snapshot, choices);
-  const plan = planGraduation(
-    snapshot,
-    choices,
-    { link: refOf(sitting).path, date: sittingName(sitting.basename).date, isHere: isSittingFrom(sitting.path) },
-    (ids) => texts.flatMap(({ file, text }) => linksTo(text, refOf(file).path, ids, isSittingFrom(file.path))),
-    idLines,
-  );
+  const note: SittingNote = { link: refOf(sitting).path, date: sittingName(sitting.basename).date, isHere: isSittingFrom(sitting.path) };
+  const elsewhere = (ids: Set<string>): Seen[] => texts.flatMap(({ file, text }) => linksTo(text, refOf(file).path, ids, isSittingFrom(file.path)));
+  const plan = planGraduation(snapshot, choices, note, elsewhere, idLines);
 
   // A Piece that is there already, word for word, is what a graduation that was stopped left behind.
   const there = new Map<Planned, TFile>();
@@ -347,11 +343,7 @@ export async function graduate(app: App, sitting: TFile, snapshot: string, choic
     }
   }
   try {
-    const wrote = await writeNote(app, sitting, (text) => {
-      if (text !== snapshot) throw new Refused(MOVED(sitting.basename));
-      return plan.sitting;
-    }, WHOLE);
-    if (!wrote) throw new Refused(MOVED(sitting.basename));
+    await giveUp(app, sitting, snapshot, choices, idLines, plan, made, (text, again, lines) => planGraduation(text, again, note, elsewhere, lines));
   } catch (e) {
     throw new Refused(halfway(made.map((f) => f.basename), notSaved(sitting, e).message));
   }
@@ -362,6 +354,93 @@ export async function graduate(app: App, sitting: TFile, snapshot: string, choic
     if (!(await relinked(app, file, change))) unlinked.push(file.basename);
   }
   return { pieces: made, canGoBack: made.filter((_, i) => idsOf(plan.pieces[i]?.out ?? { asks: [] }).length > 0), unlinked };
+}
+
+/** Longer than another program takes to write a note: what reads the same before and after is no half of one. */
+const STILL_MS = 150;
+
+/** The text of a note that nobody is writing at this moment, or null. */
+async function stillText(app: App, file: TFile): Promise<string | null> {
+  const before = await app.vault.read(file);
+  await new Promise((resolve) => { window.setTimeout(resolve, STILL_MS); });
+  return await app.vault.read(file) === before ? before : null;
+}
+
+/**
+ * Pure: the same threads in a text that another program has written in since `was` was read, with their id lines. Null
+ * unless each question stands there with all that was under it. Lines that came below an answer are a part of it, as
+ * they would be had they come before the press.
+ */
+export function carriedChoices(was: string, now: string, choices: PieceChoice[], idLines: Map<Ask, number>): { choices: PieceChoice[]; idLines: Map<Ask, number> } | null {
+  const plain = (text: string): string => text.replace(/\r\n/g, '\n');
+  const [before, after] = [wholeAsks(was), wholeAsks(now)];
+  const lines = new Map<Ask, number>();
+  const carried = (ask: Ask): Ask | null => {
+    // Asked twice in one note: told apart by their order, when there are as many as there were.
+    const [old, same] = [sameAsks(before, ask), sameAsks(after, ask)];
+    const to = same[old.findIndex((a) => a.callout.start === ask.callout.start)];
+    if (!to || same.length !== old.length) return null;
+    const [a, b] = [stretchOf(was, ask), stretchOf(now, to)];
+    const has = plain(b.answer);
+    const had = plain(a.answer);
+    if (plain(a.callout) !== plain(b.callout) || !(has === had || (had && has.startsWith(`${had}\n`)))) return null;
+    const idLine = idLines.get(ask);
+    if (idLine !== undefined) lines.set(to, idLine + to.callout.start - ask.callout.start);
+    return to;
+  };
+  const out: PieceChoice[] = [];
+  for (const choice of choices) {
+    const asks = choice.thread.asks.map(carried);
+    if (!asks.every((a) => a !== null)) return null;
+    out.push({ ...choice, thread: { ...choice.thread, asks } });
+  }
+  return { choices: out, idLines: lines };
+}
+
+/**
+ * The Sitting gives up the words that the Pieces hold by now. When another program wrote in it since it was read, what
+ * leaves is looked for again in the text as it is: stopping there left the words in both notes (13 of 200 with a sync in
+ * the same moment, 2026-12-24).
+ */
+async function giveUp(app: App, sitting: TFile, snapshot: string, choices: PieceChoice[], idLines: Map<Ask, number>, first: GraduationPlan, made: TFile[], planFor: (text: string, choices: PieceChoice[], idLines: Map<Ask, number>) => GraduationPlan): Promise<void> {
+  let plan = first;
+  let text = snapshot;
+  const hasLeft = (now: string): boolean => {
+    const out = recordIn(readProperties(now)[RECORD])?.pieces.map((p) => pathIn(p.piece)) ?? [];
+    return plan.pieces.every((p) => out.includes(pathIn(p.out.piece)));
+  };
+  for (let i = 0; i < TRIES; i++) {
+    if (i > 0) {
+      const now = await stillText(app, sitting);
+      if (now === null) continue;
+      if (hasLeft(now)) {
+        // An editor that still has the words would save them again.
+        if (await standsNow(app, sitting, hasLeft)) return;
+        continue;
+      }
+      const again = carriedChoices(snapshot, now, choices, idLines);
+      if (!again) break;
+      const next = planFor(now, again.choices, again.idLines);
+      for (const [n, piece] of next.pieces.entries()) {
+        const [file, had] = [made[n], plan.pieces[n]?.text];
+        if (!file || piece.text === had) continue;
+        await app.vault.process(file, (is) => {
+          if (is !== had) throw new Refused(MOVED(sitting.basename));
+          return piece.text;
+        });
+      }
+      [plan, text] = [next, now];
+    }
+    // Another press can have taken this graduation back since: what no Piece holds must not leave.
+    for (const { path, text: held } of plan.pieces) if (await onDisk(app, path) !== held) throw new Refused(MOVED(sitting.basename));
+    let isSame = true;
+    const wrote = await writeNote(app, sitting, (is) => {
+      isSame = is === text;
+      return isSame ? plan.sitting : is;
+    }, WHOLE);
+    if (wrote && isSame && await staysWritten(app, sitting, hasLeft)) return;
+  }
+  throw new Refused(MOVED(sitting.basename));
 }
 
 /**

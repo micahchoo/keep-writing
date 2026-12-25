@@ -83,7 +83,11 @@ type Parse = (text: string, format: string, strict: true) => { isValid(): boolea
  * Which day a daily note is, as 2026-03-01: by its name, in the form that Obsidian's Daily notes plugin is set to or
  * in that one, or else the day the file was made. A conflict copy is of the day its first version is.
  */
-export function dayOfNote(file: TFile, folder: string, format: string): string {
+export const dayOfNote = (file: TFile, folder: string, format: string): string =>
+  namedDay(file, folder, format) ?? (moment as unknown as (ms: number) => { format(as: string): string })(file.stat.ctime).format(DAY_FORMAT);
+
+/** The day that the name says, or null. */
+function namedDay(file: TFile, folder: string, format: string): string | null {
   const path = file.path.slice(folder.length + 1).replace(/\.md$/, '').replace(CONFLICT, '');
   const name = path.slice(path.lastIndexOf('/') + 1);
   // The form that is set comes first: in YYYY-DD-MM, "2026-05-01" is a day in January.
@@ -93,16 +97,24 @@ export function dayOfNote(file: TFile, folder: string, format: string): string {
       if (day.isValid()) return day.format(DAY_FORMAT);
     }
   }
-  const iso = ISO.exec(name)?.[0];
-  if (iso) return iso;
-  return (moment as unknown as (ms: number) => { format(as: string): string })(file.stat.ctime).format(DAY_FORMAT);
+  return ISO.exec(name)?.[0] ?? null;
 }
+
+const formatIn = (app: App, folder: string): string => {
+  const daily = dailyNotesOf(app);
+  return daily?.folder === folder ? daily.format : DAY_FORMAT;
+};
 
 /** The same, with the form of the names that is set for this folder. */
 export function dayIn(app: App, folder: string): (file: TFile) => string {
-  const daily = dailyNotesOf(app);
-  const format = daily?.folder === folder ? daily.format : DAY_FORMAT;
+  const format = formatIn(app, folder);
   return (file) => dayOfNote(file, folder, format);
+}
+
+/** And by the name alone: the time of a file is the day of the last sync on a new device. */
+export function namedDayIn(app: App, folder: string): (file: TFile) => string | null {
+  const format = formatIn(app, folder);
+  return (file) => namedDay(file, folder, format);
 }
 
 /**

@@ -307,8 +307,13 @@ export async function writeNote(app: App, file: TFile, change: (text: string) =>
   };
   try {
     // Asked last, with nothing slow between the answer and the save: redrawing the editor took some milliseconds, and what
-    // another program wrote in them was written over (5 of 50; 0 of 50 in 0.9.0).
-    if (!(await isAsKnown(app, file))) {
+    // another program wrote in them was written over (5 of 50; 0 of 50 in 0.9.0). The words themselves are read: Obsidian
+    // knows the new time of a file some milliseconds before its editor has the new words (6 of 200, 2026-12-24).
+    // But when another save of this editor was quicker, our words are there, and taking them back would undo that one.
+    const isKnown = await isAsKnown(app, file);
+    const now = await app.vault.read(file);
+    const isOurs = [after, editor.getValue()].includes(asShown(now));
+    if (!isOurs && (!isKnown || now !== disk)) {
       takeBack();
       return false;
     }

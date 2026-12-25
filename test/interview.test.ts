@@ -40,7 +40,7 @@ interface Plan {
 
 function recordingModel(plan: Plan = {}) {
   const seen = {
-    revisit: [] as { paragraph: string; framing: string; asked: string[]; lens: string; stance: string }[],
+    revisit: [] as { paragraph: string; framing: string | null; asked: string[]; lens: string; stance: string }[],
     invitation: [] as { paragraph: string; asked: string[]; lens: string }[],
     followUp: [] as { question: string; answer: string; earlier: Section[]; asked: string[]; target: string; lens: string; stance: string }[],
     summary: [] as SectionText[][],

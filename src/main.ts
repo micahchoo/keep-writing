@@ -38,6 +38,10 @@ import { RETURN_TO, answerCursor, cursorAt, spotAt } from './place';
 import type { Cursor, Found } from './place';
 import { LeftOpenModal } from './left-open-modal';
 import { endPress } from './one-press';
+import { oldText } from './read-again';
+import type { OldText } from './read-again';
+import { ReadAgainModal } from './read-again-modal';
+import type { LeftAt } from './read-again-modal';
 import { LeaveModal, PlaceModal, PlaceNotice, Typing, isTodaysNote } from './place-offer';
 import { formatRef } from './refs';
 import { Refused, refusalLine } from './refusal';
@@ -62,6 +66,7 @@ const STOP_THIS = 'Stop the follow-ups';
 const SEE_THESE = 'See the follow-ups';
 const SHOW_QUESTIONS = 'Show the questions you asked for';
 const LEFT_OPEN = 'Show the questions you left open';
+const READ_AGAIN = 'Read an old text again';
 const STOP_QUESTIONS = 'Stop making questions';
 const LEAVE = 'Leave a place to return to';
 const LEAVE_WORDS = 'Leave a place, in your own words';
@@ -194,7 +199,7 @@ export default class KeepWritingPlugin extends Plugin {
       standing: () => !!this.said?.messageEl.isConnected,
       hide: () => this.said?.hide(),
     });
-    this.register(() => { this.asking.requests.clear(); this.askingView.close(); this.leftOpen?.close(); });
+    this.register(() => { this.asking.requests.clear(); this.askingView.close(); this.leftOpen?.close(); this.reading?.close(); });
 
     this.registerEvent(this.app.vault.on('rename', (file, from) => { if (file instanceof TFile) this.asking.renamed(file, from); }));
 
@@ -254,6 +259,7 @@ export default class KeepWritingPlugin extends Plugin {
     });
     this.addCommand({ id: 'show-questions', name: SHOW_QUESTIONS, icon: 'messages-square', callback: () => this.run(() => this.asking.open()) });
     this.addCommand({ id: 'show-open-questions', name: LEFT_OPEN, icon: 'message-circle-dashed', callback: () => this.openLeftOpen() });
+    this.addCommand({ id: 'read-again', name: READ_AGAIN, icon: 'book-open', callback: () => this.openReadAgain() });
     this.addCommand({ id: 'stop-questions', name: STOP_QUESTIONS, icon: 'circle-stop', callback: () => this.say(this.asking.stopAll()) });
     this.addCommand({
       id: 'leave-place',
@@ -402,10 +408,14 @@ export default class KeepWritingPlugin extends Plugin {
     const where = target ? `only ${target}` : jarsLine(jars);
     // A place with nothing to ask about is gone to, not asked about.
     const only = place && !drawn[0]?.pickUp ? [placeChoice(place)] : [];
-    const rows: Choice<Drawn | Found | typeof OWN | typeof LEFT>[] = [...only, ...drawn.map((d) => drawnChoice(d, place)), OWN_ROW, LEFT_ROW];
+    const rows: Choice<Drawn | Found | typeof OWN | typeof READ | typeof LEFT>[] = [...only, ...drawn.map((d) => drawnChoice(d, place)), OWN_ROW, READ_ROW, LEFT_ROW];
     choose(this.app, rows, where, (pick) => {
       if (pick === OWN) {
         this.run(() => this.askOwn(sitting));
+        return;
+      }
+      if (pick === READ) {
+        this.openReadAgain();
         return;
       }
       if (pick === LEFT) {
@@ -448,6 +458,54 @@ export default class KeepWritingPlugin extends Plugin {
       draw: () => this.run(() => this.drawQuestion()),
     });
     this.leftOpen.open();
+  }
+
+  /** An old text to read. One page at a time, as with the list above. */
+  private reading: ReadAgainModal | null = null;
+  /** The texts that were shown since Obsidian was opened. It is written nowhere. */
+  private readonly read = new Set<string>();
+
+  private openReadAgain(leftAt: LeftAt | null = null): void {
+    if (this.unloaded || this.reading?.isShowing) return;
+    /** Open the Sitting, then do this in it. When it cannot be done, the page comes back with what was typed. */
+    const writeIn = (text: OldText, asked: string, press: MouseEvent, act: (sitting: TFile) => Promise<boolean> | boolean): void => {
+      let into: TFile | null = null;
+      endPress(this.app, press, () => {
+        const leaf = into && openView(this.app, into)?.leaf;
+        if (leaf) this.app.workspace.setActiveLeaf(leaf, { focus: true });
+      });
+      this.run(async () => {
+        let done = false;
+        try {
+          into = await this.openSitting();
+          done = await act(into);
+        } finally {
+          if (!done) this.openReadAgain({ text, asked });
+        }
+      });
+    };
+    this.reading = new ReadAgainModal(this.app, {
+      next: async (now) => {
+        const { writingFolders, sittingsFolder, bankFolder } = this.settings;
+        const text = await oldText(this.app, { writingFolders, sittingsFolder, bankFolder }, this.read, now?.paragraph.key);
+        if (text) this.read.add(text.paragraph.key);
+        return text;
+      },
+      refuses: (text) => this.interview.refusesText(text),
+      write: (text, asked, press) => writeIn(text, asked, press, async (sitting) => {
+        // In reading view there is no cursor to write at.
+        await this.showForWriting(sitting);
+        return this.interview.writeAbout(sitting, text, asked);
+      }),
+      // They pointed at this one: they read it, and stayed with it.
+      model: this.model.available ? (text, press) => writeIn(text, '', press, (sitting) => {
+        this.asking.paragraph(sitting, text.paragraph, 'pointed');
+        return true;
+      }) : null,
+      open: (text) => this.run(() => this.openAt(text.paragraph.file.path, text.paragraph.line)),
+      draw: () => this.run(() => this.drawQuestion()),
+    }, leftAt);
+    this.reading.open();
   }
 
   /** Ask my own: the shelf, searched; a pick or a new question goes back to the Interview. */
@@ -902,6 +960,8 @@ export default class KeepWritingPlugin extends Plugin {
   private unread: ReadSettings['unread'] = new Map();
   /** The whole file could not be read. It is set aside before the first save. */
   private isFileUnread = false;
+  /** Where it goes. */
+  private unreadCopy = '';
 
   async loadSettings(): Promise<void> {
     const loaded: unknown = await this.loadData();
@@ -926,16 +986,23 @@ export default class KeepWritingPlugin extends Plugin {
     this.settings.craftLens = readLens(craft);
     this.settings.invitationLens = readLens(invitation);
     this.settings.lensVersion = LENS_VERSION;
-    if (this.isFileUnread) new Notice(`The settings file of keep-writing could not be read, so the default settings are used. Before anything is saved, the file is kept beside it as ${UNREAD_FILE}.`, WORDS_MS);
+    if (this.isFileUnread) {
+      this.unreadCopy = await freeCopy(this.app, this.dataFolder);
+      new Notice(`The settings file of keep-writing could not be read, so the default settings are used. Before anything is saved, the file is kept beside it as ${this.unreadCopy}.`, WORDS_MS);
+    }
     else if (names.length) new Notice(`Not readable in the settings of keep-writing: ${names.join(', ')}. The default is used, and the file keeps what stands there until you change that setting.`, WORDS_MS);
     if ('apiKey' in data || upgraded) await this.persistSettings();
   }
+  private get dataFolder(): string {
+    return this.manifest.dir ?? `${this.app.vault.configDir}/plugins/${this.manifest.id}`;
+  }
+
   private async persistSettings(): Promise<void> {
     if (this.isFileUnread) {
-      const { adapter, configDir } = this.app.vault;
-      const folder = this.manifest.dir ?? `${configDir}/plugins/${this.manifest.id}`;
+      const { adapter } = this.app.vault;
+      const folder = this.dataFolder;
       // When that cannot be done, nothing is saved: it throws, and the person reads why.
-      if (await adapter.exists(`${folder}/data.json`)) await adapter.write(`${folder}/${UNREAD_FILE}`, await adapter.read(`${folder}/data.json`));
+      if (await adapter.exists(`${folder}/data.json`)) await adapter.write(`${folder}/${this.unreadCopy}`, await adapter.read(`${folder}/data.json`));
       this.isFileUnread = false;
     }
     await this.saveData(settingsToSave(this.settings, this.unread));
@@ -956,7 +1023,11 @@ export default class KeepWritingPlugin extends Plugin {
 const OWN = Symbol('ask my own');
 const OWN_ROW: Choice<typeof OWN> = { value: OWN, title: 'Ask my own…', note: 'search every bank, or write a new question', sticky: true };
 
-/** And the fifth: before a new question, one that was asked already. */
+/** Then what the owner wrote, to be read and not answered. */
+const READ = Symbol('read again');
+const READ_ROW: Choice<typeof READ> = { value: READ, title: 'Read an old text of yours…', note: 'without its name and its date, as if somebody else had written it', sticky: true };
+
+/** And the last: before a new question, one that was asked already. */
 const LEFT = Symbol('left open');
 const LEFT_ROW: Choice<typeof LEFT> = { value: LEFT, title: 'One you left open…', note: 'questions with nothing written under them, the newest first', sticky: true };
 
@@ -978,8 +1049,17 @@ function drawnChoice(drawn: Drawn, place: Found | null): Choice<Drawn> {
   return { value: drawn, title: text.replace(/\s+/g, ' ').trim(), note: [what, title, ...meta].join(' · ') };
 }
 
-/** A settings file that is no settings file, kept before it is written over. */
-const UNREAD_FILE = 'data-unreadable.json';
+/**
+ * The name under which a settings file that is no settings file is kept before it is written over: one that is free, or
+ * that of a copy with the same text. A second broken file took the place of the first until 0.14.0.
+ */
+async function freeCopy({ vault: { adapter } }: App, folder: string): Promise<string> {
+  const text = await adapter.read(`${folder}/data.json`).catch(() => null);
+  for (let n = 1; ; n++) {
+    const name = `data-unreadable${n > 1 ? `-${n}` : ''}.json`;
+    if (!(await adapter.exists(`${folder}/${name}`)) || (await adapter.read(`${folder}/${name}`).catch(() => null)) === text) return name;
+  }
+}
 
 /** Long enough to read a few sentences of one's own. */
 const WORDS_MS = 12_000;

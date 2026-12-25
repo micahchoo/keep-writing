@@ -213,10 +213,11 @@
 /* The questions left open: a question fills its row, with one quiet button beside it. */
 
 /* Held at its top and not at its middle: rows that come below do not move the rows above. */
-body:not(.is-mobile) .modal.kw-left {
+body:not(.is-mobile) .modal.kw-left,
+body:not(.is-mobile) .modal.kw-read {
   align-self: flex-start;
-  margin-top: 10vh;
-  max-height: 80vh;
+  margin-top: 8vh;
+  max-height: 84vh;
 }
 
 .kw-left .kw-note {
@@ -325,5 +326,73 @@ body:not(.is-mobile) .modal.kw-left {
 
 .is-mobile .kw-left-row button,
 .is-mobile .kw-left-more {
+  min-height: 44px;
+}
+
+/* An old text, on a page of its own. Its letters are others than in the editor: what looks different is read, and not only known. */
+
+.kw-read .kw-read-page {
+  height: 40vh;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+  margin: var(--size-4-3) 0;
+  padding: var(--size-4-4) var(--size-4-6);
+  background: var(--background-secondary);
+  border-radius: var(--radius-m);
+  color: var(--text-normal);
+  font-family: Georgia, 'Noto Serif', serif;
+  font-size: var(--font-ui-large);
+  line-height: 1.7;
+}
+
+.kw-read-page p {
+  max-width: 34em;
+  margin: 0 auto 1em;
+  white-space: pre-line;
+}
+
+.kw-read-page p:last-child {
+  margin-bottom: 0;
+}
+
+.kw-read-page:focus-visible {
+  outline: 2px solid var(--background-modifier-border-focus);
+  outline-offset: 2px;
+}
+
+.kw-read-from {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--size-4-2);
+  margin-top: var(--size-4-3);
+  overflow-wrap: anywhere;
+}
+
+.kw-read-from:empty {
+  display: none;
+}
+
+.kw-read .kw-note {
+  color: var(--text-muted);
+  font-size: var(--font-smaller);
+}
+
+.kw-read .kw-read-ask {
+  width: 100%;
+  margin-top: var(--size-4-1);
+  scroll-margin-block: var(--size-4-12);
+}
+
+.kw-read-sends {
+  margin-top: var(--size-4-2);
+}
+
+.is-mobile .kw-read-page {
+  padding: var(--size-4-3) var(--size-4-4);
+}
+
+.is-mobile .kw-read button,
+.is-mobile .kw-read input {
   min-height: 44px;
 }

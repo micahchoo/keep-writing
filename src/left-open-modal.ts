@@ -8,6 +8,7 @@ import { Modal, Platform, TFile, debounce } from 'obsidian';
 import type { App, EventRef } from 'obsidian';
 import { LeftOpen } from './left-open';
 import type { Became, Folders, LeftAsk } from './left-open';
+import { nameDialog } from './modals';
 import { refusalLine } from './refusal';
 
 /** As many as a draw shows: the owner is choosing, not shopping. */
@@ -40,7 +41,7 @@ interface Row {
   act: HTMLButtonElement;
   /** An act of ours is being written. */
   isBusy: boolean;
-  /** When the button got another meaning. */
+  /** When the button got another meaning; on a phone also when the row came, because the dialog is still on its way up then. */
   changedAt: number;
 }
 
@@ -92,6 +93,7 @@ export class LeftOpenModal extends Modal {
     this.openedAt = Date.now();
     this.modalEl.addClass('kw-left');
     this.setTitle('Questions you left open');
+    nameDialog(this);
     const { contentEl } = this;
     // The key that opened this list, still held down, is not a press in it.
     this.modalEl.addEventListener('keydown', (e) => { this.isUsed ||= !e.repeat; this.onKey(e); }, true);
@@ -237,7 +239,7 @@ export class LeftOpenModal extends Modal {
     const note = question.createSpan({ cls: 'kw-note', attr: { dir: 'auto', id: `kw-left-${++nth}` } });
     question.setAttrs({ 'aria-label': ask.question, 'aria-describedby': note.id });
     const act = el.createEl('button', { cls: 'kw-left-act' });
-    const row: Row = { ask, is: 'open', el, question, note, act, isBusy: false, changedAt: 0 };
+    const row: Row = { ask, is: 'open', el, question, note, act, isBusy: false, changedAt: Platform.isMobile ? Date.now() : 0 };
     question.addEventListener('click', (e) => { void this.answer(row, e); });
     act.addEventListener('click', (e) => { void this.letGo(row, e); });
     this.write(row);

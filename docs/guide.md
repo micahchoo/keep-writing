@@ -180,8 +180,8 @@ The list shows three questions, the newest first. It does not say how many there
 
 A question is open when nothing is written under it. These are the rules:
 
-- One word is an answer, and so is a picture. You do not have to run **Finish for now**. A half answer is not in this list; to come back to one, [leave a place](#leave-a-place-to-return-to).
-- A heading, an empty bullet, a comment or a line across the page is not an answer.
+- One word or one number is an answer, and so is a picture. You do not have to run **Finish for now**. A half answer is not in this list; to come back to one, [leave a place](#leave-a-place-to-return-to).
+- A heading, an empty bullet, an empty number of a list (`1.`), a comment or a line across the page is not an answer. Words under a small heading (`###`) below the question are.
 - The same question in two notes is one row. When you answered it on the same day or later, it is closed. When you drew it again after you answered it, the new one is open. A finished answer closes its question for good, also when you delete the answer later.
 - The copy that a sync tool makes of a note adds no row.
 - The question at the end of the day, from a bank line with `#role/bookmark`, is not in the list. Your template asks it each day.
@@ -193,6 +193,28 @@ A row stays where it is while the list is open. When you answer the question on 
 Letting a question go does not take it out of its bank. A draw can bring it again. To stop that, delete its line in the bank.
 
 The list is made when you open it, from the notes as they are then, with what you typed and did not save yet. The plugin keeps no list of its own, and nothing is sent.
+
+## Read an old text again
+
+You know what you wrote. For that reason you do not see it any more. **Read an old text again** gives you one of your own texts as if somebody else had written it: only the words, in other letters than in your editor. Its name, its date, its links and the question it answered are left out. The command is in the palette, and **Read an old text of yours…** is in the list when you draw.
+
+What you can do with it:
+
+- **Write about it.** First type what you would ask the person who wrote it, or leave the field empty. The question goes into today's note, or into the daily note that you are in, with the text quoted under it, and the cursor is below. When the field is empty, the question is “what do you want to say to the person who wrote this?”.
+- **Another text** shows another one. **The one before** goes back.
+- **Where is it from?** shows the note, its day and the question. **Open the note** opens it.
+- **Let the model ask** is there only when **Generate questions with AI** is on. It sends the words that are on the page to the server in your settings, with [the AI's instructions](#change-how-it-asks). What the page leaves out is not sent: name, day, link addresses, comments, and the question that the text answered. The questions come as with [a follow-up](#write-on-while-the-model-works). Nothing is sent before you press it.
+- **Escape** closes the page. Nothing was written, and the old note is as it was.
+
+Which text comes is chance. These are the rules:
+
+- It is from the folders in **Ask about writing in**, and it is three weeks old or older. The plugin reads the day from the `date` property, then from the name of the note. When neither has a day, it uses the time when the file was last changed.
+- Each note has the same chance, a long one and a short one. From a long note comes one part, up to some 200 words, cut between paragraphs. A paragraph is never cut, so one that is longer comes whole.
+- A note that is open does not come. A note that you opened lately, a very short text, and a note without a known day come only when there is nothing else.
+- A note that a sync or a copy made new, and that says no day, counts as new until its file is three weeks old. When there is nothing else, it can come from the next day on.
+- A text that you answered a question about does not come again. Templates, notes with `status: page` and the copies of a sync do not come.
+
+No text is due, and there is no count and no reminder. The plugin does not store what you read. Until you close Obsidian it remembers which texts it showed, so that the same one does not come twice before the others.
 
 ## The three model jobs
 
@@ -282,7 +304,7 @@ The plugin never writes a sentence into your notes that you did not type. Its en
 
 1. **Its own frontmatter properties**: `answers`, `return-to`, `graduated`, `graduated-asks`, and `shipped` in a bank. Every other property, comment and quote mark stays as you typed it. If the properties at the top of the note cannot be read, nothing is written and the message says so.
 2. **A block id** appended to your answer (` ^a1b2c3`), in your daily note when you finish an answer, or in the piece when you graduate. No existing character changes.
-3. **A `> [!ask]` callout**, at the end of the `## Asked` section, with the paragraph it asks about quoted under it.
+3. **A `> [!ask]` callout**, at the end of the `## Asked` section, with the text it asks about quoted under it. What you typed as your question to an old text stands in it as you typed it.
 4. **Your own question**, as you typed it, at the end of `Bank/Custom.md` — only when you choose **New question**.
 5. **A block id on a bank line** — only when you run **Check and repair the question banks**, and never in `Bank/Custom.md`.
 

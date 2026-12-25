@@ -154,3 +154,19 @@ test('a settings file that cannot be read is kept beside the new one before anyt
   await none.plugin.saveSettings();
   expect(none.writes).toHaveLength(1);
 });
+
+test('each broken settings file is kept, the second beside the first, and the same one only once', async () => {
+  const dir = '.obsidian/plugins/keep-writing';
+  const files: Record<string, string> = {};
+  const start = async (text: string): Promise<void> => {
+    files[`${dir}/data.json`] = text;
+    const h = host('broken');
+    Object.assign(h.plugin.app, { vault: { configDir: '.obsidian', adapter: { exists: async (p: string) => p in files, read: async (p: string) => files[p], write: async (p: string, t: string) => { files[p] = t; } } } });
+    Object.assign(h.plugin, { manifest: { id: 'keep-writing', dir } });
+    await h.plugin.loadSettings();
+    await h.plugin.saveSettings();
+  };
+  for (const text of ['{first', '{second', '{first', '{third']) await start(text);
+  delete files[`${dir}/data.json`];
+  expect(files).toEqual({ [`${dir}/data-unreadable.json`]: '{first', [`${dir}/data-unreadable-2.json`]: '{second', [`${dir}/data-unreadable-3.json`]: '{third' });
+});

@@ -31,6 +31,8 @@ const ASK_TITLE = /^>\s*\[!ask\][+-]?\s*(.*?)\s*$/i;
 // Only the link is read: Sittings are append-only, and an old from-line may
 // still carry the `about [[...]]` clause of the slotted design.
 const FROM_LINE = /^>\s*from\s+\[\[([^\]|]+)(?:\|[^\]]*)?\]\]/i;
+/** What we wrote behind the link: nothing, or the clause of the slotted design. Anything else there is a person's. */
+const FROM_LINE_WHOLE = /^>\s*from\s+\[\[[^\]]+\]\](?:\s+about\s+\[\[[^\]]*\]\])?\s*$/i;
 const DUE_LINE = /^>\s*due:\s*(\d{4}-\d{2}-\d{2})\s*$/i;
 /** Written when the owner lets a question go: it stays to be read, and is not open any more. */
 const LET_GO_LINE = /^>\s*let go:\s*\d{4}-\d{2}-\d{2}\s*$/i;
@@ -149,27 +151,51 @@ export interface StandingAsk extends Ask {
 const wordsIn = (line: string): string =>
   line.replace(/%%.*?%%|<!--.*?-->/g, '').replace(/(?:^|\s)\^[A-Za-z0-9-]+\s*$/, '').replace(/^[\s>]*(?:(?:[-*+]|\d+[.)])(?:\s+\[.?\])?(?=\s|$)|#{1,6}(?=\s|$))?/, '').replace(/^\s*[-*_=\s]+$/, '').trim();
 
+/** `1.` by itself: an item that waits for its words. */
+const EMPTY_NUMBER = /^\s*(\d+)[.)]\s*$/;
+
+/**
+ * Whether there are words in these lines. A template numbers its empty items from 1 on. Any other number that stands alone
+ * is what a person wrote: `1987.` answers "When were you born?".
+ */
+function hasWords(lines: string[]): boolean {
+  let item = 0;
+  return lines.some((l) => {
+    const n = EMPTY_NUMBER.exec(l)?.[1];
+    if (n === undefined) return !!wordsIn(l);
+    if (Number(n) !== 1 && Number(n) !== item + 1) return true;
+    item = Number(n);
+    return false;
+  });
+}
+
 /**
  * Pure: the questions this plugin put in a note, and how each stands. One that Obsidian does not show as a question is
  * none: in a block of code, in a comment, or further down in a quote. So is one without a source, which a person typed.
  *
  * "Open" is what Finish calls open: nothing is written under it. Words that were never finished are words. A picture is
- * an answer; a heading, a bullet or a comment by itself is not, because a template puts those there.
+ * an answer; a heading, a bullet or a comment by itself is not, because a template puts those there. Words under any smaller
+ * heading that follows are an answer too, also when the question stands under one of the same size: whoever wrote there has
+ * seen the question. Only the state reads so far; what moves with an answer is `wholeAsks`'s to say.
  */
 export function standingAsks(markdown: string): StandingAsk[] {
   const lines = markdown.replace(/\r/g, '').split('\n');
   const top = propertyLines(markdown);
   const read = markdownLines(lines.slice(top).join('\n'));
   const hidden = (n: number): boolean => n < top || !!read[n - top]?.verbatim;
+  const isHeading = headingLines(lines);
   return wholeAsks(lines.join('\n')).flatMap((ask) => {
     const { start, end } = ask.callout;
     if (!ask.sourceRef || hidden(start) || (start > top && lines[start - 1]?.startsWith('>'))) return [];
     const inside = lines.slice(start + 1, end + 1);
-    const typed = inside.some((l) => ![FROM_LINE, DUE_LINE, LET_GO_LINE, PASTED_LINE].some((r) => r.test(l)));
-    const under = lines.slice(ask.answer.start, ask.answer.end).some((l, i) => {
+    const typed = inside.some((l) => ![FROM_LINE_WHOLE, DUE_LINE, LET_GO_LINE, PASTED_LINE].some((r) => r.test(l)));
+    let to = ask.answer.end;
+    while (to < lines.length && !ASK_TITLE.test(lines[to] ?? '') && !(isHeading[to] && levelOf(lines[to] ?? '') <= 2)) to++;
+    const under = hasWords(lines.slice(ask.answer.start, to).filter((l, i) => {
       const at = read[ask.answer.start + i - top];
-      return at?.verbatim === 'comment' || (at?.verbatim === 'html' && /^\s*<!--/.test(l)) || at?.level ? false : !!wordsIn(l);
-    });
+      // A line with dashes right below it is a heading to Obsidian, and words to the one who wrote it.
+      return !(at?.verbatim === 'comment' || (at?.verbatim === 'html' && /^\s*<!--/.test(l)) || (at?.level && HEADING.test(l.trimStart())));
+    }));
     const state: AskState = inside.some((l) => LET_GO_LINE.test(l)) ? 'let go' : typed || under ? 'written' : 'open';
     return [{ ...ask, state, pasted: inside.filter((l) => /^>\s*>/.test(l)).map((l) => l.replace(/^>\s*>\s?/, '')).join('\n') }];
   });

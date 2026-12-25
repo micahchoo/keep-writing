@@ -41,9 +41,23 @@ describe('how a question stands in its note', () => {
     ['the embed of an older version', '\n> ![[Pieces/River#^abc123]]', 'open'],
     ['the day it was due, from an older version', '\n> due: 2026-01-01', 'open'],
     ['let go', '\n> let go: 2026-03-01', 'let go'],
+    ['a year with a full stop', '\n\n1987.', 'written'],
+    ['an empty numbered item', '\n\n1. ', 'open'],
+    ['three empty numbered items', '\n\n1.\n2.\n3.', 'open'],
+    ['a number that no list begins with', '\n\n7)', 'written'],
+    ['words with dashes right below them', '\n\nMy mother.\n---', 'written'],
+    ['words behind the source', ' It rained.', 'written'],
+    ['the clause of an old version behind the source', ' about [[Topics/rain]]', 'open'],
     ['another question', `\n\n${ask('And?', 'q2')}`, 'open'],
   ];
   for (const [name, text, is] of under) test(`${name}: ${is}`, () => { expect(states(`## Asked\n\n${ask('What?')}${text}`)[0]).toBe(is); });
+
+  test('a question under a small heading: words under the next small one are its answer, and those under a large one are not', () => {
+    const text = (rest: string): string => `### Morning\n\n${ask('And?', 'q2')}\n\nYes.\n\n### Noon\n\n${ask('What?')}\n\n${rest}`;
+    expect(states(text('### What I think\n\nIt rained.\n'))).toEqual(['written', 'written']);
+    expect(states(text('### What I think\n\n## Evening\n\nIt rained.\n'))).toEqual(['written', 'open']);
+    expect(states(text(`### Later\n\n${ask('Who?', 'q3')}\n\nShe.\n`))).toEqual(['written', 'open', 'written']);
+  });
 
   test('what Obsidian does not show as a question is none', () => {
     for (const text of [`\`\`\`\n${ask('What?')}\n\`\`\``, `%%\n${ask('What?')}\n%%`, `> Someone said:\n${ask('What?')}`, '> [!ask] Typed by a person?', `---\nx: |\n  ${ask('What?').replace('\n', '\n  ')}\n---\n`]) expect(states(text)).toEqual([]);

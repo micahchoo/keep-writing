@@ -50,7 +50,7 @@ function open(disk: string, shown = disk.replace(/\r\n/g, '\n'), cursor = shown.
     state.text = state.text.slice(0, state.cursor) + words + state.text.slice(state.cursor);
     state.cursor += words.length;
   };
-  return { v, file: file as TFile, state, type };
+  return { v, file: file as TFile, state, type, view };
 }
 
 const answer = (o: ReturnType<typeof open>, text = 'The lamp.') =>
@@ -125,6 +125,32 @@ describe('an id and a link in one write', () => {
     expect(await writeNote(o.v.app, o.file, link)).toBe(false);
     expect(o.state.saves).toBe(0);
     expect(o.state.text).toBe('The lamp.\n');
+  });
+  test('Obsidian knows of the write from outside, and its editor does not show it yet: refused, and nothing is written over', async () => {
+    const o = open('The lamp.\n', 'The lamp.\n', 9);
+    const { transaction } = o.view.editor as unknown as { transaction: (...a: unknown[]) => void };
+    let first = true;
+    Object.assign(o.view.editor, { transaction: (...a: unknown[]) => {
+      transaction(...a);
+      if (first) void o.v.app.vault.process(o.file, () => 'Phone.\n\nThe lamp.\n');
+      first = false;
+    } });
+    expect(await writeNote(o.v.app, o.file, link)).toBe(false);
+    expect(o.v.text(A)).toBe('Phone.\n\nThe lamp.\n');
+    expect(o.state.text).toBe('The lamp.\n');
+  });
+  test.each(['The lamp.\n', 'The lamp.\r\n'])('Obsidian saves the editor by itself directly after the change: it is written, and not taken back (%j)', async (disk) => {
+    const o = open(disk, 'The lamp.\n', 9);
+    const { transaction } = o.view.editor as unknown as { transaction: (...a: unknown[]) => void };
+    let first = true;
+    Object.assign(o.view.editor, { transaction: (...a: unknown[]) => {
+      transaction(...a);
+      if (first) void o.v.app.vault.process(o.file, () => o.state.text);
+      first = false;
+    } });
+    const wanted = link('The lamp.\n');
+    expect(await writeNote(o.v.app, o.file, link)).toBe(true);
+    expect([o.v.text(A), o.state.text]).toEqual([wanted, wanted]);
   });
   test('Windows line endings: Obsidian never merges the file into the editor, so what is typed meanwhile stands once', async () => {
     const o = open('The lamp.\r\n\r\nMore.\r\n');

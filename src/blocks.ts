@@ -29,6 +29,9 @@ interface Located {
 /** For an answer: said when the note is not as it was when the owner pressed. */
 export const NOTE_CHANGED = 'The note changed at that moment, so the answer is not kept. Try again.';
 
+/** A line that no paragraph goes on from: an empty one, a heading, the end of the properties. */
+const ENDS_A_BLOCK = /^\s*$|^ {0,3}#{1,6}(\s|$)|^---\s*$/;
+
 const changed = () => new NotAParagraph('The paragraph changed or is ambiguous. Select it again.');
 
 /** Where an answer's first paragraph starts in this text, or null when it is not there as it was. */
@@ -79,8 +82,13 @@ async function locate(app: App, source: Source, find?: FindAnswer): Promise<Loca
   if (para.type === 'paragraph' && find && lines[below]?.trim()) {
     if (!cache?.sections?.some((s) => s.position.start.line === below)) throw moved();
     if (!STARTS_A_BLOCK.test(lines[below] ?? '')) throw new NotAParagraph(NO_GAP_BELOW);
-  } else if (para.type === 'paragraph' && !find &&
-      ((para.start > 0 && lines[para.start - 1]?.trim()) || lines[below]?.trim())) throw changed();
+  } else if (para.type === 'paragraph' && !find) {
+    // The same for a source, and also above it: code, or a line across the page.
+    const { sections } = cache ?? {};
+    const isFreeAbove = para.start === 0 || ENDS_A_BLOCK.test(lines[para.start - 1] ?? '') || sections?.some((s) => s.type !== 'paragraph' && s.position.end.line === para.start - 1);
+    const isFreeBelow = !lines[below]?.trim() || (STARTS_A_BLOCK.test(lines[below] ?? '') && sections?.some((s) => s.position.start.line === below));
+    if (!isFreeAbove || !isFreeBelow) throw changed();
+  }
   const present = /\s\^([A-Za-z0-9-]+)\s*$/.exec(raw)?.[1];
   if (source.ref.blockId && present !== source.ref.blockId) throw changed();
   return present ? { content, lines, cache, para, raw, present } : { content, lines, cache, para, raw };

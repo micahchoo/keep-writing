@@ -1,3 +1,29 @@
+# 0.14.0
+
+- **Read an old text again** is a new command. It shows you one of your own texts, three weeks old or older, without its name, its date, its links and the question it answered. Without these you can read it as if somebody else had written it. Until now, old writing came back only as a row in the draw, with its name and date beside it, and only to be answered.
+- From the text, one press leads to writing. Type what you would ask the person who wrote it, or leave that empty, and press **Write about it**. The question goes into today's note with the text under it.
+- **Another text** shows another one, and **Where is it from?** shows its note, its day and its question. Chance chooses the text. Nothing is due, nothing is counted, and what you read is not stored. Reading changes no note.
+- It works without AI. When AI questions are on, **Let the model ask** sends the words on the page to the server in your settings. What the page leaves out is not sent, and nothing is sent before you press it.
+- **Read an old text of yours…** is also in the list when you draw. **One you left open…** is still the last line there.
+- **Graduate** while another program writes the same daily note: the plugin now finds your answer again in the changed note and goes on. Until now it stopped, and the answer stood in both notes. A line from the other program is also lost less often. In a test that writes at that moment, 26 of 600 runs were wrong with 0.13.0, and 3 of 600 are now. Obsidian's own way to change a file, without this plugin, lost a line in 46 of 400 such runs.
+- When the answer that you graduate changes at that moment, its new words stay in the daily note, and a message says that the piece is a copy.
+- The list of questions you left open now sees three more kinds of answer: a number with a full stop, as in `1987.`; words with `---` in the line below them; and words behind the `from` line. It also sees an answer under a small heading when the question itself stands under a small heading.
+- A paragraph with a block id can now be asked about when there is no blank line between it and a heading, a list, code or the properties. Until now the plugin said that the paragraph had changed.
+- When a second settings file cannot be read, it is kept as `data-unreadable-2.json`. Until now it replaced the first one that was kept.
+- The lists and pages that the plugin opens for open questions and old texts have a name and a role for screen readers.
+- On a phone, a tap on the list of open questions does nothing while the list still slides in. Until now such a tap could let the wrong question go.
+
+Known limits:
+
+- When another program writes the daily note in the last moment before Obsidian saves it, a line from that program can still be lost. The plugin reads the note again directly before that moment, and Obsidian has no way to lock a file.
+- When a graduation does not end, the next one in the same daily note waits ten seconds, and then says so and does nothing. Other notes are not held up.
+- When Obsidian is stopped while you graduate, the answer can stand in the piece and in the daily note. Graduate again to go on.
+- A text without a day in its note is as old as its file. A sync can make a file newer than its words.
+- When you change an old text while you read it, **Write about it** says so and asks nothing. Take another text.
+- When you press **Write about it** and write nothing, the question stays in today's note. Undo takes it out, and the list of questions you left open shows it.
+
+Tested in phone emulation. Not tested with a real phone or with a real screen reader.
+
 # 0.13.0
 
 - **Show the questions you left open** is a new command. It lists the questions in your daily notes that have nothing written under them: three at a time, the newest first, with a search through all of them. Until now you had to find them by hand, because an open question looks like an answered one in Obsidian's search.
@@ -12,7 +38,6 @@
 Known limits:
 
 - A question with a few words under it is not in the list, also when you did not finish it.
-- Three kinds of answer are not seen as one, so the question is still in the list: a number with a full stop and nothing more, as in `1987.`; words with `---` in the line directly below them; and words behind the `from` line of the question. **Let it go** does not change your words.
 - A question that left its daily note with a graduated piece is not in the list while it is in the piece.
 - A question that you let go can come again in a draw, because its bank still has it.
 - When you press a question and write nothing, the empty lines that were made for your answer stay in the note.

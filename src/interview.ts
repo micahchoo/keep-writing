@@ -39,6 +39,9 @@ import type { Composed, Model, RevisitCandidate, SectionText } from './model';
 import type { Paragraph } from './paragraphs';
 import { closePlace, excerptOf, isRested, leavePlace, waitingPlace } from './place';
 import type { Found } from './place';
+import { oneByOne } from './one-by-one';
+import { holdsPassage } from './read-again';
+import type { OldText } from './read-again';
 import { Refused, refusalLine } from './refusal';
 import { keyOfRef, parseRef, refOf, virtualId } from './refs';
 import type { Ref } from './refs';
@@ -208,6 +211,11 @@ export const goneLine = (file: TFile): string => `The answer is not in ${file.ba
 
 const NO_PIECE_FOLDER = 'Add a folder for your writing in settings first. A Piece goes into one of them.';
 const NO_THREAD = 'Nothing here is answered yet, so there is no thread to graduate.';
+
+const TEXT_CHANGED = 'This text was changed or deleted meanwhile, so nothing was asked. Take another one.';
+
+/** Asked about an old text when its reader has no question of their own. */
+export const STRANGER_QUESTION = 'what do you want to say to the person who wrote this?';
 
 export const REVISIT_FALLBACK = 'what would you write under this now?';
 
@@ -464,7 +472,9 @@ export class Interview {
   /**
    * Ask bonsai for questions from a paragraph. `reach` picks the composer and
    * the Lens: pointed at, and it is interviewed with its framing; picked by the
-   * draw, and it seeds an Invitation with no framing at all. Without the model
+   * draw, and it seeds an Invitation with no framing at all. A text that was
+   * read on its page (read-again.ts) goes as it stood there, and nothing says
+   * what the page left out. Without the model
    * the offer is empty, and the caller shows the fallback.
    */
   async offerFrom(paragraph: Paragraph, reach: Reach, signal?: AbortSignal): Promise<RevisitOffer> {
@@ -476,7 +486,7 @@ export class Interview {
     if (signal?.aborted) return { candidates: [], error: null };
     const composed =
       composer === 'revisit'
-        ? await model.composeRevisit(paragraph.text, paragraph.framing, asked, { stance: stanceOf(this.host.settings), lens }, signal)
+        ? await model.composeRevisit(paragraph.page ?? paragraph.text, paragraph.page === undefined ? paragraph.framing : null, asked, { stance: stanceOf(this.host.settings), lens }, signal)
         : await model.composeInvitation(paragraph.text, asked, lens, signal);
     return { candidates: composed.questions, error: composed.error };
   }
@@ -536,8 +546,7 @@ export class Interview {
     try {
       const file = this.now(source.file);
       if (!file) throw new Refused(`${source.file.basename} is gone, so the question was not asked.`);
-      await this.surface.settle(file);
-      address = await addressSource(this.app, { ...source, file });
+      address = await this.addressed({ ...source, file });
     } catch (e) {
       this.surface.notice(refusalLine(e));
       return false;
@@ -551,18 +560,42 @@ export class Interview {
     return true;
   }
 
+  /** The link to a paragraph and the words to quote, as the note is now. Refuses when they are not in it any more. */
+  private async addressed(source: Paragraph): Promise<{ ref: Ref; text: string }> {
+    await this.surface.settle(source.file);
+    const { ref, text } = await addressSource(this.app, source);
+    if (source.passage === undefined) return { ref, text };
+    if (!holdsPassage(await this.app.vault.cachedRead(source.file), source.passage)) throw new Refused(TEXT_CHANGED);
+    return { ref, text: source.passage };
+  }
+
   /** Whether a paragraph can still be asked about as it was offered. The words are its address, so changed is gone. */
   async paragraphStands(source: Paragraph): Promise<Standing> {
     const file = this.now(source.file);
     if (!file) return 'gone';
-    await this.surface.settle(file);
     try {
-      await addressSource(this.app, { ...source, file });
+      await this.addressed({ ...source, file });
       return 'same';
     } catch (e) {
       if (e instanceof Refused) return 'gone';
       throw e;
     }
+  }
+
+  // -------------------------------------------------------------------------
+  // Reading an old text again (read-again.ts)
+
+  /** Why nobody can write about this text now, or null. */
+  async refusesText({ paragraph }: OldText): Promise<string | null> {
+    return (await this.paragraphStands(paragraph)) === 'same' ? null : TEXT_CHANGED;
+  }
+
+  /**
+   * The owner read a text of their own as a stranger's, and writes about it: what they would ask whoever wrote it, or the
+   * one fixed question, is asked in the Sitting with the text under it. False when it refused, and nothing is written.
+   */
+  writeAbout(sitting: TFile, { paragraph }: OldText, asked: string): Promise<boolean> {
+    return this.acceptFrom(sitting, paragraph, { question: asked.replace(/\s+/g, ' ').trim() || STRANGER_QUESTION });
   }
 
   /** The note as the vault has it now: after a delete and a restore it is another object. */
@@ -822,7 +855,7 @@ export class Interview {
 
   /** Make the Pieces. See graduation.ts for the order of writes and what refuses. */
   graduate(sitting: TFile, snapshot: string, choices: PieceChoice[]): Promise<Graduated> {
-    return graduate(this.app, sitting, snapshot, choices);
+    return oneByOne.run(sitting, () => graduate(this.app, sitting, snapshot, choices));
   }
 
   /** What can be taken back from the note the owner is in. */
@@ -848,7 +881,7 @@ export class Interview {
       // From here nobody can type in the Piece: what they typed until now is saved, and looked at once more.
       if (graduate.piece) await this.surface.leave(graduate.piece, graduate.daily);
       try {
-        return await takeBack(this.app, plan);
+        return await oneByOne.run(graduate.daily, () => takeBack(this.app, plan));
       } catch (e) {
         if (!(e instanceof PieceChanged)) throw e;
       }

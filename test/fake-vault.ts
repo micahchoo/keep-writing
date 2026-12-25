@@ -216,7 +216,7 @@ export function fakeVault(notes: Record<string, string>, hooks: VaultHooks = {})
 
   const app = {
     // No note is open in an editor.
-    workspace: { getActiveViewOfType: () => null, getLeavesOfType: () => [] },
+    workspace: { getActiveViewOfType: () => null, getLeavesOfType: () => [], getLastOpenFiles: () => [] },
     vault: {
       // Nothing outside the app writes here, so the disk is what the app knows.
       adapter: {

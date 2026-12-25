@@ -12,8 +12,8 @@
 //   text with no prose in it at all, because what the owner points at they meant.
 //
 // A third, the Proposal pool, took the furniture test without the floor until
-// the pool went on 2026-09-17; `isFurniture` outlived it with no caller until
-// 2026-09-21.
+// the pool went on 2026-09-17. An old text to read (read-again.ts) takes it
+// since 2026-12-24, with a floor of its own.
 //
 // Nothing here reads the vault. `headingAbove` takes a cache the caller already has.
 
@@ -78,10 +78,13 @@ export function proseOf(text: string): string {
  * field label, 39 only the bibliography heading.
  */
 export function readsAsParagraph(text: string, heading = ''): boolean {
-  if (FURNITURE_HEADING.test(heading)) return false;
+  return !isFurniture(text, heading) && proseOf(text).split(' ').length >= MIN_PROSE_WORDS;
+}
+
+/** Pure: the same without the floor. */
+export function isFurniture(text: string, heading = ''): boolean {
   const prose = proseOf(text);
-  if (!prose || FIELD_LABEL.test(prose)) return false;
-  return prose.split(' ').length >= MIN_PROSE_WORDS;
+  return FURNITURE_HEADING.test(heading) || !prose || FIELD_LABEL.test(prose);
 }
 
 /** The nearest heading at or above `line`, lower-cased; empty when there is none. */

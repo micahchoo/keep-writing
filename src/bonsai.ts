@@ -344,8 +344,8 @@ export function followUpSystem(voice: Voice): string {
   return joined(`${voice.stance.trim()} `, FOLLOW_UP_TASK, voice.lens);
 }
 
-export function revisitSystem(voice: Voice): string {
-  return joined(`${voice.stance.trim()} `, REVISIT_TASK, voice.lens);
+export function revisitSystem(voice: Voice, isFramed = true): string {
+  return joined(`${voice.stance.trim()} `, isFramed ? REVISIT_TASK : REVISIT_TASK.replace(WHEN_AND_WHERE, ''), voice.lens);
 }
 
 /** No Stance: an Invitation is not an interview, and its measured prompt names no interviewer. */
@@ -569,17 +569,27 @@ export function checkRevisit(obj: unknown, paragraph: string, asked: string[]): 
  * the answer was written, so the Revisit stops being a second look and
  * becomes a repeat. It goes into `asked` instead, where it rules out the
  * repeat without flattening the question.
+ *
+ * With `framing` null the owner was told that the paragraph alone is sent.
+ * Then "asked before" is a check on this side only: the reason for a second
+ * try names the question that was asked, and that one was not on the page.
  */
 export async function composeRevisit(
   cfg: BonsaiConfig,
   paragraph: string,
-  framing: string,
+  framing: string | null,
   asked: string[],
   voice: Voice,
 ): Promise<RevisitCandidate[]> {
-  const system = revisitSystem(voice);
-  const user = `Something they wrote ${framing}:\n\n${paragraph}`;
-  return valueOrNull(await runJob(cfg, 'revisit', system, user, (obj) => checkRevisit(obj, paragraph, asked))) ?? [];
+  const system = revisitSystem(voice, framing !== null);
+  const user = `Something they wrote${framing === null ? '' : ` ${framing}`}:\n\n${paragraph}`;
+  const check = (obj: unknown): Verdict<RevisitCandidate[]> => {
+    const verdict = checkRevisit(obj, paragraph, asked);
+    if (framing !== null || verdict.kind !== 'invalid') return verdict;
+    const unasked = checkRevisit(obj, paragraph, []);
+    return unasked.kind === 'invalid' ? unasked : { kind: 'invalid', reason: 'ask something else' };
+  };
+  return valueOrNull(await runJob(cfg, 'revisit', system, user, check)) ?? [];
 }
 
 /**
@@ -587,7 +597,8 @@ export async function composeRevisit(
  * which told the model it was shown a question and its answer; it is shown a
  * paragraph and when it was written. The Stance and the craft Lens are the owner's.
  */
-export const REVISIT_TASK = `A person keeps a notebook so their own words become material for their writing. You are shown ONE paragraph they wrote, and when and where they wrote it. Compose the question an interviewer would ask them about it next.
+const WHEN_AND_WHERE = ', and when and where they wrote it';
+export const REVISIT_TASK = `A person keeps a notebook so their own words become material for their writing. You are shown ONE paragraph they wrote${WHEN_AND_WHERE}. Compose the question an interviewer would ask them about it next.
 
 Reply with a JSON object and nothing else:
 {"questions": ["...", "...", "..."]}

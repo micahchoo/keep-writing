@@ -194,6 +194,14 @@ export class OfferModal extends Modal {
   }
 }
 
+/** Tell a screen reader that this is a dialog, and which: Obsidian gives a Modal neither a role nor a name. */
+export function nameDialog({ modalEl, titleEl }: Modal): void {
+  titleEl.id ||= `kw-dialog-${++named}`;
+  modalEl.setAttrs({ role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': titleEl.id });
+}
+
+let named = 0;
+
 /** Show a chooser. Nothing to choose from is said once and nothing opens. */
 export function choose<T>(
   app: App,

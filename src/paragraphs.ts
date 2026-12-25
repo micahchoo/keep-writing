@@ -60,6 +60,10 @@ export interface Paragraph {
   meta: string[];
   /** First line of the paragraph, 0-based. */
   line: number;
+  /** This paragraph and those after it, as they are in the note, when the owner read them as one text (read-again.ts). */
+  passage?: string;
+  /** That text as its page showed it. Only this may go to the model: the owner saw nothing else (read-again.ts). */
+  page?: string;
   /** Exact selected words and, when available, their original editor block. */
   selectionSnapshot?: { selected: string; block?: string; anchorFirst?: boolean };
   /** `published` or `set-down` for a Piece paragraph; absent for every other shelf. */

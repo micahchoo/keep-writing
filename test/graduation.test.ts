@@ -1,7 +1,9 @@
 import { describe, expect, test } from 'bun:test';
 import { graduate } from '../src/graduation';
 import type { PieceChoice } from '../src/graduation';
+import { Interview } from '../src/interview';
 import { Refused } from '../src/refusal';
+import { DEFAULT_SETTINGS } from '../src/settings';
 import { threadsOf } from '../src/threads';
 import { fakeVault } from './fake-vault';
 
@@ -171,6 +173,83 @@ describe('refusals write nothing', () => {
     expect(v.app.vault.getFileByPath('Pieces/The river.md')).toBeNull();
     expect(v.text(SITTING)).toBe(edited);
     expect(v.frontmatter('me.md')['next']).toBe('[[Sittings/2026-09-15#^a4]]');
+  });
+});
+
+describe('another program writes the Sitting in the moment in which the Piece is made', () => {
+  const during = (change: (text: string) => string) => {
+    const { v, run } = setUp();
+    const { create } = v.app.vault;
+    v.app.vault.create = async (path, data) => {
+      const file = await create.call(v.app.vault, path, data);
+      await v.app.vault.process(v.file(SITTING), change);
+      return file;
+    };
+    return { v, run };
+  };
+  const count = (v: ReturnType<typeof vault>, words: string) => Object.values(v.notes()).join('\n').split(words).length - 1;
+
+  test.each([
+    ['a line at the end', (t: string) => `${t}From the phone.\n`],
+    ['a line at the top', (t: string) => t.replace('## Asked', 'From the phone.\n\n## Asked')],
+    ['an answer above', (t: string) => t.replace('I said yes to the dinner. ^a2', 'I said yes to the dinner. ^a2\n\nFrom the phone.')],
+    ['a property', (t: string) => t.replace('---\n', '---\nmood: calm\n').replace('## Closing', '## Closing\n\nFrom the phone.')],
+  ])('%s: the words leave once, and the line stays in the Sitting', async (_, change) => {
+    const { v, run } = during(change);
+    await run([{ title: 'The river', folder: 'Pieces' }]);
+    for (const words of ['A house by the river.', 'Because it keeps moving.', 'And I do not.', 'People who stay.', 'I said yes to the dinner.', 'From the phone.']) expect([words, count(v, words)]).toEqual([words, 1]);
+    expect(v.text(SITTING)).toContain('From the phone.');
+    expect(v.text('Pieces/The river.md')).toContain('Because it keeps moving. ^a3\n\nAnd I do not.');
+    expect(v.frontmatter(SITTING)['graduated']).toEqual(['[[Pieces/The river]]']);
+  });
+
+  test('a line below an answer that leaves: it goes along, and stands once', async () => {
+    const { v, run } = during((t) => t.replace('And I do not.', 'And I do not.\n\nFrom the phone.'));
+    await run([{ title: 'The river', folder: 'Pieces' }]);
+    expect(v.text('Pieces/The river.md')).toContain('And I do not.\n\nFrom the phone.');
+    expect(count(v, 'From the phone.')).toBe(1);
+    expect(count(v, 'And I do not.')).toBe(1);
+  });
+
+  test('the answer itself is changed: it stays in the Sitting, and the message names the copy', async () => {
+    const { v, run } = during((t) => t.replace('And I do not.', 'And I do.'));
+    await expect(run([{ title: 'The river', folder: 'Pieces' }])).rejects.toThrow(/changed at that moment.*"The river" is a copy/);
+    expect(v.text(SITTING)).toContain('And I do.');
+    expect(v.frontmatter(SITTING)['graduated']).toBeUndefined();
+  });
+
+  test('two graduations at once: the second begins when the first has ended, and refuses', async () => {
+    const { v } = setUp();
+    const interview = new Interview({ app: v.app, settings: { ...DEFAULT_SETTINGS, writingFolders: ['Pieces'] } } as never, { settle: async () => {} } as never);
+    const { snapshot, threads } = await interview.graduation(v.file(SITTING));
+    const choices = threads.slice(0, 1).map((thread) => ({ thread, title: 'The river', folder: 'Pieces', headings: [] }));
+    const done = await Promise.allSettled([interview.graduate(v.file(SITTING), snapshot, choices), interview.graduate(v.file(SITTING), snapshot, choices)]);
+    expect(done.map((d) => d.status)).toEqual(['fulfilled', 'rejected']);
+    expect(count(v, 'And I do not.')).toBe(1);
+  });
+
+  test('the Piece went to the trash meanwhile: the words stay in the Sitting', async () => {
+    const { v, run } = during((t) => `${t}From the phone.\n`);
+    // While the graduation waits for the note to be still.
+    setTimeout(() => void v.app.fileManager.trashFile(v.file('Pieces/The river.md')), 80);
+    await expect(run([{ title: 'The river', folder: 'Pieces' }])).rejects.toThrow();
+    expect(count(v, 'And I do not.')).toBe(1);
+    expect(v.text(SITTING)).toContain('And I do not.');
+  });
+
+  test('a program puts the note back that it had read before: the words leave it all the same', async () => {
+    const { v, run } = setUp();
+    const { process } = v.app.vault;
+    let times = 0;
+    v.app.vault.process = async (file, change) => {
+      const before = v.text(file.path);
+      const text = await process.call(v.app.vault, file, change);
+      if (file.path === SITTING && times++ === 0) setTimeout(() => { void process.call(v.app.vault, file, () => `${before}From the phone.\n`); }, 30);
+      return text;
+    };
+    await run([{ title: 'The river', folder: 'Pieces' }]);
+    expect(count(v, 'A house by the river.')).toBe(1);
+    expect(count(v, 'From the phone.')).toBe(1);
   });
 });
 

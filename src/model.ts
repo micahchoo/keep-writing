@@ -45,7 +45,7 @@ export interface Model {
    */
   composeFollowUps(question: string, answer: string, earlier: SectionText[], asked: string[], target: string, voice: Voice, signal?: AbortSignal): Promise<Composed<string>>;
   /** Up to three questions ABOUT a paragraph the owner pointed at. `asked` is what was already asked from that block. */
-  composeRevisit(paragraph: string, framing: string, asked: string[], voice: Voice, signal?: AbortSignal): Promise<Composed<RevisitCandidate>>;
+  composeRevisit(paragraph: string, framing: string | null, asked: string[], voice: Voice, signal?: AbortSignal): Promise<Composed<RevisitCandidate>>;
   /** Up to three invitations SEEDED by a paragraph the draw found, aimed at the owner's present. No framing and no Stance: see INVITATION_TASK. */
   composeInvitation(paragraph: string, asked: string[], lens: string, signal?: AbortSignal): Promise<Composed<RevisitCandidate>>;
   /** Up to three lines on what a thread is about, to name a Piece by. Shown, never written. */
